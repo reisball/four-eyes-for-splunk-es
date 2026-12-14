@@ -1,0 +1,58 @@
+# Limitations and recovery
+
+## Experimental scope
+
+Four Eyes for Splunk ES is an experiment for isolated test environments, **not a
+production application**. There is no production-readiness claim or compatibility
+guarantee for an arbitrary Splunk/ES upgrade.
+
+Versioned editor and activation endpoints belong to internal ES components
+(`SA-Detections` and `SA-ContentVersioning`), not a public vendor-versioned API
+contract. This is the current implementation; we are awaiting official API
+publication and intend to adopt published interfaces when available. No vendor
+publication schedule is assumed. Evaluate each intended target version. Splunk Cloud, search-head
+clustering and hosted certification are not qualified.
+
+## Enforcement boundary
+
+The app authenticates the invoking Splunk identity, checks capabilities and binds
+short-lived action tokens to actor, operation, request and candidate hash. The
+server-side handler uses the Splunk system context for bounded KV and ES operations
+after those checks. Do not grant human workflow roles native ES mutation,
+app-installation or private KV-write privileges.
+
+This is **not** an instance-wide activation guard. Administrators, host operators,
+deployers and privileged native/API/configuration paths remain outside its boundary.
+Git/CI approval and general Detection-as-Code delivery are not implemented
+integration paths. The app does not modify native ES vendor files.
+
+Search dispatch may contain workflow payloads; base64 is encoding, not encryption.
+Apply suitable search-job/audit visibility and retention controls.
+
+## Gate and upgrades
+
+The gate defaults open for otherwise valid independent approvals. Operators can
+explicitly disable it; a disable persists across app/contract changes.
+
+Action tokens and gate acknowledgements bind to an app-version/model contract
+fingerprint. Upgrades can invalidate tokens and revert old acknowledgements to the
+current default-open contract (`contract_changed`). Explicitly close the gate
+before evaluation if activation must remain blocked. The gate does not block
+staging, rejection or native administrative operations.
+
+## Uncertain outcomes and conflicts
+
+`activation_unverified` means activation may have succeeded but native read-back
+was inconclusive. Operator reconciliation observes the same approved version and
+may retry only its bound activation. It is a write, not a passive check. Do not
+blindly repeat writes, remove claims or declare success from page reachability.
+
+Claims fail closed rather than being automatically leased/deleted. Investigate
+ambiguous KV writes or interruptions against authoritative request and native ES
+state. ES/DLX calls can time out after a partial operation; a timeout does not mean
+nothing changed.
+
+Candidate or active-base drift causes refusal. Renaming and removing detections
+are unsupported workflow operations. To restore older content through the app,
+create a higher detection version containing the desired semantics and review it
+independently. Native rollback remains a separate operator-controlled ES action.

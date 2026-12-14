@@ -1,0 +1,478 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dashboard version="2" theme="light">
+  <label>System status</label>
+  <description>Activation status and workflow operations at a glance.</description>
+  <definition>
+{
+  "title": "System status",
+  "description": "Activation status and workflow operations at a glance.",
+  "inputs": {
+    "input_time": {
+      "type": "input.timerange",
+      "title": "Time range",
+      "options": {
+        "token": "global_time",
+        "defaultValue": "-24h@h,now"
+      }
+    },
+    "input_operation": {
+      "type": "input.text",
+      "title": "Operation ID for details",
+      "options": {
+        "token": "tok_operation",
+        "defaultValue": ""
+      }
+    }
+  },
+  "dataSources": {
+    "ds_logs": {
+      "type": "ds.search",
+      "name": "Structured workflow runtime events",
+      "options": {
+        "query": "index=_internal \"FOUR_EYES_LOG\"\n| rex field=_raw \"FOUR_EYES_LOG (?&lt;four_eyes_json&gt;\\{.*\\})$\"\n| where isnotnull(four_eyes_json)\n| spath input=four_eyes_json\n| eval Time=coalesce(time,strftime(_time,\"%Y-%m-%dT%H:%M:%S.%3NZ\")), Level=upper(coalesce(level,\"INFO\")), Event_code=coalesce(event,\"unknown\"), Event=case(event=\"action.request_received\",\"Action received\",event=\"controller.request_received\",\"Controller call received\",event=\"kv.preflight_completed\",\"KV Store checked\",event=\"persistence.readback_verified\",\"Persistence and approval list verified\",event=\"draft.saved\",\"Draft saved\",event=\"request.submitted\",\"New review request submitted\",event=\"request.reused\",\"Identical review request already exists\",event=\"request.activated\",\"ES version activated\",event=\"request.rejected\",\"Review request rejected\",event=\"request.reconciled\",\"Activation status reconciled\",event=\"tokens.issued\",\"Action tokens issued\",event=\"builder.context_loaded\",\"Workshop context loaded\",event=\"gate.enabled\",\"Activation gate opened\",event=\"gate.disabled\",\"Activation gate closed\",in(event,\"action.failed\",\"controller.failed\"),\"Workflow failed\",true(),replace(event,\".\",\" · \")), Component=coalesce(component,\"unknown\"), Operation=coalesce(operation_id,\"—\"), Action=case(operation=\"builder_submit\",\"Submit SPL change\",operation=\"submit\",\"Submit detection\",operation=\"draft\",\"Save draft\",operation=\"decide\",\"Approval decision\",true(),coalesce(operation,\"—\")), Actor=coalesce(actor,\"—\"), Result_code=coalesce(result_code,error_code,\"—\"), Result=case(outcome=\"success\",\"Successful\",outcome=\"unchanged\",\"No new request\",outcome=\"rejected\",\"Denied\",outcome=\"error\",\"Error\",outcome=\"unknown\",\"Uncertain\",true(),coalesce(outcome,\"—\")), HTTP=coalesce(status_code,\"—\"), Error_code=coalesce(error_code,\"—\"), Collection=coalesce(collection,\"—\"), Request=coalesce(request_id,\"—\"), Draft=coalesce(draft_id,\"—\"), Detection=coalesce(detection_id,\"—\"), Object=case(request_id!=\"\",\"Request: \".request_id,draft_id!=\"\",\"Draft: \".draft_id,detection_id!=\"\",\"Detection: \".detection_id,true(),\"—\"), ES_Version=coalesce(es_version,\"—\"), Status=coalesce(status,\"—\"), Release_Status=coalesce(release_status,\"—\"), Change=coalesce(change_type,\"—\"), Source=coalesce(source,\"—\"), Gate=case(lower(tostring(gate_enabled))=\"true\",\"Open\",lower(tostring(gate_enabled))=\"false\",\"Closed\",true(),\"—\"), Gate_reason=coalesce(gate_reason,\"—\"), Duration_ms=coalesce(duration_ms,0)\n| fields _time Time Level Event Event_code Component Operation Action Actor Result Result_code HTTP Error_code Collection Object Request Draft Detection ES_Version Status Release_Status Change Source Gate Gate_reason Duration_ms",
+        "queryParameters": {
+          "earliest": "$global_time.earliest$",
+          "latest": "$global_time.latest$"
+        }
+      }
+    },
+    "ds_operation_rollup": {
+      "type": "ds.chain",
+      "name": "One record per operation",
+      "options": {
+        "extend": "ds_logs",
+        "query": "| where Operation!=\"—\"\n| stats earliest(_time) AS Start_epoch latest(_time) AS End_epoch latest(Time) AS End latest(Level) AS Level latest(Action) AS Action latest(Actor) AS Actor latest(Result) AS Result latest(Result_code) AS Result_code latest(HTTP) AS HTTP latest(Object) AS Object latest(Request) AS Request latest(Draft) AS Draft latest(Detection) AS Detection latest(ES_Version) AS ES_Version latest(Status) AS Status latest(Release_Status) AS Release_Status max(Duration_ms) AS Duration_ms values(Event) AS Steps BY Operation\n| eval Start=strftime(Start_epoch,\"%Y-%m-%d %H:%M:%S\"), Duration_ms=round(Duration_ms,0)\n| fields Start End Operation Action Actor Result Result_code HTTP Object Request Draft Detection ES_Version Status Release_Status Duration_ms Steps Level End_epoch"
+      }
+    },
+    "ds_summary": {
+      "type": "ds.chain",
+      "name": "Operation summary",
+      "options": {
+        "extend": "ds_operation_rollup",
+        "query": "| stats count AS Operations count(eval(Result=\"Successful\")) AS Successful count(eval(Result=\"No new request\")) AS Unchanged count(eval(Level=\"ERROR\" OR Result=\"Error\")) AS Error"
+      }
+    },
+    "ds_events": {
+      "type": "ds.chain",
+      "name": "Operations",
+      "options": {
+        "extend": "ds_summary",
+        "query": "| fields Operations"
+      }
+    },
+    "ds_errors": {
+      "type": "ds.chain",
+      "name": "Error",
+      "options": {
+        "extend": "ds_summary",
+        "query": "| fields Error"
+      }
+    },
+    "ds_unknown": {
+      "type": "ds.chain",
+      "name": "No new request",
+      "options": {
+        "extend": "ds_summary",
+        "query": "| fields Unchanged"
+      }
+    },
+    "ds_operations": {
+      "type": "ds.chain",
+      "name": "Successful",
+      "options": {
+        "extend": "ds_summary",
+        "query": "| fields Successful"
+      }
+    },
+    "ds_recent": {
+      "type": "ds.chain",
+      "name": "Recent operations",
+      "options": {
+        "extend": "ds_operation_rollup",
+        "query": "| sort 0 - End_epoch\n| head 100\n| table End Operation Action Actor Result Result_code Object ES_Version Status Release_Status HTTP Duration_ms Steps"
+      }
+    },
+    "ds_failures": {
+      "type": "ds.chain",
+      "name": "Errors and warnings",
+      "options": {
+        "extend": "ds_logs",
+        "query": "| where Level IN (\"ERROR\",\"WARNING\") OR Result IN (\"Error\",\"Uncertain\",\"Denied\")\n| sort 0 - _time\n| head 100\n| table Time Level Event Operation Action Actor Result Result_code HTTP Error_code Collection Object ES_Version Status Release_Status"
+      }
+    },
+    "ds_error_groups": {
+      "type": "ds.chain",
+      "name": "Error groups",
+      "options": {
+        "extend": "ds_logs",
+        "query": "| where Error_code!=\"—\" OR Level=\"ERROR\"\n| stats count AS Count latest(Time) AS Latest dc(Operation) AS Operations BY Error_code Event Component\n| sort 0 - Count"
+      }
+    },
+    "ds_durations": {
+      "type": "ds.chain",
+      "name": "Durations",
+      "options": {
+        "extend": "ds_operation_rollup",
+        "query": "| where Duration_ms&gt;0\n| stats count AS Calls avg(Duration_ms) AS Average_ms p95(Duration_ms) AS P95_ms max(Duration_ms) AS Maximum_ms BY Action\n| eval Average_ms=round(Average_ms,1), P95_ms=round(P95_ms,1)\n| sort 0 - P95_ms"
+      }
+    },
+    "ds_carrier": {
+      "type": "ds.search",
+      "name": "Local gate status",
+      "options": {
+        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$ | foureyescarrier | table workflow_actor release_gate_enabled gate_reason can_manage_release_gate workflow_error",
+        "queryParameters": {
+          "earliest": "-1m",
+          "latest": "now"
+        }
+      }
+    },
+    "ds_gate_status": {
+      "type": "ds.chain",
+      "options": {
+        "extend": "ds_carrier",
+        "query": "| eval Activation=case(len(coalesce(workflow_error,\"\"))&gt;0,\"Status unavailable\",lower(tostring(release_gate_enabled))=\"true\",\"Allowed\",true(),\"Blocked\"), Reason=case(len(coalesce(workflow_error,\"\"))&gt;0,workflow_error,gate_reason=\"default_enabled\",\"Activation after four-eyes approval is allowed (default).\",gate_reason=\"enabled\",\"Activation after four-eyes approval is allowed (confirmed).\",gate_reason=\"not_enabled\",\"Blocked by an operator.\",gate_reason=\"contract_unavailable\",\"ES interface check unavailable.\",gate_reason=\"invalid_control_state\",\"Invalid gate state; activation blocked.\",true(),coalesce(gate_reason,\"Status unavailable\")) | table Activation Reason"
+      }
+    },
+    "ds_steps": {
+      "type": "ds.chain",
+      "options": {
+        "extend": "ds_logs",
+        "query": "| where Operation=$tok_operation|s$ AND len($tok_operation|s$)&gt;0 | sort 0 _time | head 200 | table Time Event Level Action Actor Result Result_code HTTP Object ES_Version Duration_ms"
+      }
+    }
+  },
+  "visualizations": {
+    "viz_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## System status\nCurrent activation status and operations in the selected time range. See **[Audit](/app/four_eyes_for_splunk_es/audit)** for approval decisions and reasons."
+      }
+    },
+    "viz_events": {
+      "type": "splunk.singlevalue",
+      "title": "Operations",
+      "dataSources": {
+        "primary": "ds_events"
+      },
+      "options": {
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_errors": {
+      "type": "splunk.singlevalue",
+      "title": "Error",
+      "dataSources": {
+        "primary": "ds_errors"
+      },
+      "options": {
+        "majorColor": "#c84535",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_unknown": {
+      "type": "splunk.singlevalue",
+      "title": "No new request",
+      "dataSources": {
+        "primary": "ds_unknown"
+      },
+      "options": {
+        "majorColor": "#d9980c",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_operations": {
+      "type": "splunk.singlevalue",
+      "title": "Successful",
+      "dataSources": {
+        "primary": "ds_operations"
+      },
+      "options": {
+        "majorColor": "#1a8929",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_failures": {
+      "type": "splunk.table",
+      "title": "Errors and warnings",
+      "description": "HTTP, KV Store, persistence, and workflow errors; newest first.",
+      "dataSources": {
+        "primary": "ds_failures"
+      },
+      "options": {
+        "count": 20,
+        "rowNumbers": false,
+        "drilldown": "none"
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_groups": {
+      "type": "splunk.table",
+      "title": "Error groups",
+      "dataSources": {
+        "primary": "ds_error_groups"
+      },
+      "options": {
+        "count": 20,
+        "rowNumbers": false,
+        "drilldown": "none"
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_recent": {
+      "type": "splunk.table",
+      "title": "Recent operations",
+      "description": "Select an operation to see its steps and messages.",
+      "dataSources": {
+        "primary": "ds_recent"
+      },
+      "options": {
+        "count": 20,
+        "rowNumbers": false,
+        "drilldown": "row"
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true,
+      "eventHandlers": [
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokens": [
+              {
+                "token": "tok_operation",
+                "key": "row.Operation.value"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "viz_durations": {
+      "type": "splunk.table",
+      "title": "Server duration by action",
+      "dataSources": {
+        "primary": "ds_durations"
+      },
+      "options": {
+        "count": 20,
+        "rowNumbers": false,
+        "drilldown": "none"
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_gate": {
+      "type": "splunk.table",
+      "title": "Current activation status",
+      "description": "Independent of the log time range. An open gate does not replace four-eyes approval.",
+      "dataSources": {
+        "primary": "ds_gate_status"
+      },
+      "options": {
+        "count": 1,
+        "rowNumbers": false
+      }
+    },
+    "viz_contract": {
+      "type": "splunk.table",
+      "title": "Current gate and contract status",
+      "dataSources": {
+        "primary": "ds_carrier"
+      },
+      "options": {
+        "count": 1,
+        "rowNumbers": false
+      }
+    },
+    "viz_steps": {
+      "type": "splunk.table",
+      "title": "Selected operation steps",
+      "description": "Select an operation above or enter an operation ID.",
+      "dataSources": {
+        "primary": "ds_steps"
+      },
+      "options": {
+        "count": 20,
+        "rowNumbers": false
+      },
+      "showProgressBar": true
+    }
+  },
+  "layout": {
+    "globalInputs": [
+      "input_time",
+      "input_operation"
+    ],
+    "tabs": {
+      "items": [
+        {
+          "layoutId": "default",
+          "label": "Overview"
+        },
+        {
+          "layoutId": "technical",
+          "label": "Technical details"
+        }
+      ],
+      "options": {
+        "showTabBar": true
+      }
+    },
+    "layoutDefinitions": {
+      "default": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 90
+            }
+          },
+          {
+            "item": "viz_gate",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 90,
+              "w": 1200,
+              "h": 130
+            }
+          },
+          {
+            "item": "viz_events",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 220,
+              "w": 300,
+              "h": 110
+            }
+          },
+          {
+            "item": "viz_errors",
+            "type": "block",
+            "position": {
+              "x": 300,
+              "y": 220,
+              "w": 300,
+              "h": 110
+            }
+          },
+          {
+            "item": "viz_unknown",
+            "type": "block",
+            "position": {
+              "x": 600,
+              "y": 220,
+              "w": 300,
+              "h": 110
+            }
+          },
+          {
+            "item": "viz_operations",
+            "type": "block",
+            "position": {
+              "x": 900,
+              "y": 220,
+              "w": 300,
+              "h": 110
+            }
+          },
+          {
+            "item": "viz_failures",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 330,
+              "w": 1200,
+              "h": 260
+            }
+          },
+          {
+            "item": "viz_recent",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 590,
+              "w": 1200,
+              "h": 360
+            }
+          },
+          {
+            "item": "viz_steps",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 950,
+              "w": 1200,
+              "h": 320
+            }
+          }
+        ]
+      },
+      "technical": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_contract",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 180
+            }
+          },
+          {
+            "item": "viz_groups",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 180,
+              "w": 600,
+              "h": 330
+            }
+          },
+          {
+            "item": "viz_durations",
+            "type": "block",
+            "position": {
+              "x": 600,
+              "y": 180,
+              "w": 600,
+              "h": 330
+            }
+          }
+        ]
+      }
+    },
+    "options": {
+      "submitButton": false,
+      "submitOnDashboardLoad": true
+    }
+  },
+  "defaults": {
+    "tokens": {
+      "default": {
+        "tok_operation": {
+          "value": ""
+        },
+        "tok_refresh": {
+          "value": "0"
+        }
+      }
+    }
+  }
+}
+</definition>
+</dashboard>

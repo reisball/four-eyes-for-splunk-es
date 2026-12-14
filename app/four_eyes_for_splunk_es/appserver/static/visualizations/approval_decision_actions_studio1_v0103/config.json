@@ -1,0 +1,26 @@
+{
+  "showTitleAndDescription": true,
+  "includeInToolbar": true,
+  "includeInVizSwitcher": true,
+  "showDrilldown": true,
+  "hasEventHandlers": true,
+  "config": {
+    "name": "Four Eyes approval actions",
+    "description": "Decision comment and visible approve/reject actions; request and access status remain native Studio panels.",
+    "category": "Custom",
+    "dataContract": {
+      "requiredDataSources": [
+        "primary"
+      ],
+      "optionalDataSources": [
+        "action"
+      ]
+    },
+    "size": {
+      "initialWidth": 1200,
+      "initialHeight": 170
+    },
+    "optionsSchema": {},
+    "editorConfig": []
+  }
+}

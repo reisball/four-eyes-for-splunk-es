@@ -1,0 +1,14 @@
+Four Eyes for Splunk ES
+Copyright 2026 reisball and contributors
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+This is an independent community project. Splunk and Splunk Enterprise Security
+are trademarks of Splunk LLC. No affiliation, endorsement or vendor support is
+implied. Splunk software and an appropriate Splunk/ES license are required and
+are not included in this distribution.
+
+The internal detection model was informed by the publicly available
+splunk/security_content project (Apache-2.0), reference commit
+a02c60b2c7f132dda85c7e65b898317d1e9b97a9. This reference is not a claim that the
+current Four Eyes model implements its schema or that its content is bundled here.

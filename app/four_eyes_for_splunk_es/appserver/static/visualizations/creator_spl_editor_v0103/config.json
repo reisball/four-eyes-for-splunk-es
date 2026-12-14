@@ -1,0 +1,16 @@
+{
+  "showTitleAndDescription": true,
+  "includeInToolbar": true,
+  "includeInVizSwitcher": true,
+  "showDrilldown": true,
+  "hasEventHandlers": true,
+  "config": {
+    "name": "Four Eyes SPL editor",
+    "description": "Multiline SPL editor with safe transfer to a dashboard token.",
+    "category": "Custom",
+    "dataContract": {"requiredDataSources": ["primary"], "optionalDataSources": []},
+    "size": {"initialWidth": 1200, "initialHeight": 300},
+    "optionsSchema": {},
+    "editorConfig": []
+  }
+}

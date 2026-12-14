@@ -1,0 +1,323 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dashboard version="2" theme="light">
+  <label>Overview</label>
+  <description>Four Eyes for Splunk ES: workflow overview, permissions, and current requests.</description>
+  <definition>
+{
+  "title": "Overview",
+  "description": "Four Eyes for Splunk ES: workflow overview, permissions, and current requests.",
+  "dataSources": {
+    "ds_context": {
+      "type": "ds.search",
+      "name": "Identity, permissions, and gate",
+      "options": {
+        "query": "| rest /services/authentication/current-context\n| eval User=username, Roles=mvjoin(roles, \", \")\n| eval Permissions=if(mvfind(capabilities, \"^four_eyes_submit$\")&gt;=0, \"Create requests · \", \"\").if(mvfind(capabilities, \"^four_eyes_decide$\")&gt;=0, \"Review other users' requests · \", \"\").if(mvfind(capabilities, \"^four_eyes_operate$\")&gt;=0, \"Manage gate · \", \"\").if(mvfind(capabilities, \"^four_eyes_view$\")&gt;=0, \"Read audit\", \"\")\n| eval Permissions=if(Permissions=\"\", \"No Four Eyes permissions\", rtrim(Permissions, \" · \"))\n| table User Roles Permissions\n| appendcols [ | makeresults | foureyescarrier | eval Gate=if(release_gate_enabled=\"true\", \"OPEN\", \"CLOSED\"), Gate_hint=case(workflow_error!=\"\", \"Error: \".workflow_error, release_gate_enabled=\"true\", \"Approval can activate the exact bound ES version.\", true(), \"Approval blocked (\".gate_reason.\"); authorized independent reviewers can still reject.\") | table Gate Gate_hint ]"
+      }
+    },
+    "ds_counts": {
+      "type": "ds.search",
+      "name": "Workflow counts",
+      "options": {
+        "query": "| inputlookup four_eyes_requests\n| stats count AS Total count(eval(status=\"pending\")) AS Pending count(eval(status=\"approved\" AND release_status=\"activated\")) AS Activated count(eval(status=\"rejected\")) AS Rejected"
+      }
+    },
+    "ds_total": {
+      "type": "ds.chain",
+      "name": "Total",
+      "options": {
+        "extend": "ds_counts",
+        "query": "| fields Total"
+      }
+    },
+    "ds_pending": {
+      "type": "ds.chain",
+      "name": "Pending",
+      "options": {
+        "extend": "ds_counts",
+        "query": "| fields Pending"
+      }
+    },
+    "ds_activated": {
+      "type": "ds.chain",
+      "name": "Activated",
+      "options": {
+        "extend": "ds_counts",
+        "query": "| fields Activated"
+      }
+    },
+    "ds_rejected": {
+      "type": "ds.chain",
+      "name": "Rejected",
+      "options": {
+        "extend": "ds_counts",
+        "query": "| fields Rejected"
+      }
+    },
+    "ds_distribution": {
+      "type": "ds.search",
+      "name": "Status distribution",
+      "options": {
+        "query": "| inputlookup four_eyes_requests\n| eval Status=case(status=\"staging\",\"Creating ES version\",status=\"pending\" AND release_status=\"staged_inactive\",\"Inactive and ready for review\",status=\"approved\" AND release_status=\"activated\",\"Activated\",release_status=\"activation_unverified\",\"Verifying activation\",release_status=\"blocked_gate\",\"Activation blocked\",status=\"staging_failed\",\"Staging failed\",status=\"pending\" AND source=\"dac_submission\",\"Legacy pending\",status=\"approved\" AND release_status=\"ready\",\"Legacy ready\",status=\"rejected\",\"Rejected\",status=\"stale\",\"Stale\",status=\"activated\",\"Legacy activated · unconfirmed\",true(),coalesce(status,\"Unknown\"))\n| stats count AS Count BY Status\n| sort 0 - Count"
+      }
+    },
+    "ds_queue": {
+      "type": "ds.search",
+      "name": "Recent requests",
+      "options": {
+        "query": "| inputlookup four_eyes_requests\n| eval Detection=detection_name, Proposer=proposer, Version=coalesce(nullif(base_version,\"\"),\"—\").\" → \".candidate_version, Status=case(status=\"staging\",\"Creating ES version\",status=\"pending\" AND release_status=\"staged_inactive\",\"Inactive and ready for review\",status=\"approved\" AND release_status=\"activated\",\"Activated\",release_status=\"activation_unverified\",\"Verifying activation\",release_status=\"blocked_gate\",\"Activation blocked\",status=\"staging_failed\",\"Staging failed\",status=\"pending\" AND source=\"dac_submission\",\"Legacy pending\",status=\"approved\" AND release_status=\"ready\",\"Legacy ready\",status=\"rejected\",\"Rejected\",status=\"stale\",\"Stale\",status=\"activated\",\"Legacy activated · unconfirmed\",true(),coalesce(status,\"Unknown\")), Timestamp=strftime(strptime(proposed_at,\"%Y-%m-%dT%H:%M:%SZ\"),\"%Y-%m-%d %H:%M\")\n| sort 0 - proposed_at\n| head 7\n| table Detection Proposer Version Status Timestamp"
+      }
+    },
+    "ds_events": {
+      "type": "ds.search",
+      "name": "Recent workflow events",
+      "options": {
+        "query": "| inputlookup four_eyes_events\n| lookup four_eyes_requests _key AS request_id OUTPUT detection_name es_version release_status\n| eval Time=strftime(strptime(event_time,\"%Y-%m-%dT%H:%M:%SZ\"),\"%Y-%m-%d %H:%M\"), Event=case(event_type=\"staged_inactive\",\"Inactive ES version staged\",event_type=\"staging_failed\",\"ES staging failed\",event_type=\"activated\",\"ES version activated\",event_type=\"rejected\",\"Request rejected\",event_type=\"stale\",\"Request stale\",event_type=\"activation_unverified\",\"Activation not verified\",event_type=\"es_activation_gate_enabled\",\"Gate opened\",event_type=\"es_activation_gate_disabled\",\"Gate closed\",true(),replace(event_type,\"_\",\" \")), Actor=coalesce(actor,\"—\"), Detection=coalesce(detection_name,\"—\"), ES_Version=coalesce(es_version,\"—\"), Request=coalesce(request_id,\"—\"), Operation=coalesce(operation_id,\"—\"), Result=case(release_status=\"staged_inactive\",\"Review pending · ES inactive\",release_status=\"activated\",\"Activated\",release_status=\"staged_rejected\",\"Rejected · ES inactive\",true(),coalesce(new_status,\"—\"))\n| sort 0 - event_time\n| head 8\n| table Time Event Actor Detection ES_Version Request Operation Result"
+      }
+    }
+  },
+  "visualizations": {
+    "viz_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## Four Eyes for Splunk ES\nCreate, stage, review, and approve detection changes with separation of duties. **[SPL Workshop](/app/four_eyes_for_splunk_es/spl_workshop)** · **[Create a detection](/app/four_eyes_for_splunk_es/creator)** · **[Approvals](/app/four_eyes_for_splunk_es/approval_queue)** · **[System status](/app/four_eyes_for_splunk_es/system_status)** · **[Audit](/app/four_eyes_for_splunk_es/audit)**"
+      }
+    },
+    "viz_flow": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "### ① Build a detection → ② Submit an inactive ES version → ③ Independent review → ④ Activate or reject\nAn authorized creator submits a change. A different authorized Splunk identity reviews the bound ES version. Approval activates that exact version only when the activation gate permits it."
+      }
+    },
+    "viz_context": {
+      "type": "splunk.table",
+      "title": "Current session and authorization",
+      "description": "Action permissions come from the signed-in Splunk identity; the gate provides an additional activation control.",
+      "dataSources": {
+        "primary": "ds_context"
+      },
+      "options": {
+        "count": 1,
+        "dataOverlayMode": "none",
+        "rowNumbers": false
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_total": {
+      "type": "splunk.singlevalue",
+      "title": "Total requests",
+      "dataSources": {
+        "primary": "ds_total"
+      },
+      "options": {
+        "majorColor": "#006297",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_pending": {
+      "type": "splunk.singlevalue",
+      "title": "Pending",
+      "dataSources": {
+        "primary": "ds_pending"
+      },
+      "options": {
+        "majorColor": "#d9980c",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_activated": {
+      "type": "splunk.singlevalue",
+      "title": "Activated",
+      "description": "Requests with confirmed activation (approved and activated), not the count of currently active ES detections.",
+      "dataSources": {
+        "primary": "ds_activated"
+      },
+      "options": {
+        "majorColor": "#1a8929",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_rejected": {
+      "type": "splunk.singlevalue",
+      "title": "Rejected",
+      "dataSources": {
+        "primary": "ds_rejected"
+      },
+      "options": {
+        "majorColor": "#c84535",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_distribution": {
+      "type": "splunk.pie",
+      "title": "Status distribution",
+      "dataSources": {
+        "primary": "ds_distribution"
+      },
+      "options": {},
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_queue": {
+      "type": "splunk.table",
+      "title": "Recent requests",
+      "description": "Open Approvals for request details and decisions.",
+      "dataSources": {
+        "primary": "ds_queue"
+      },
+      "options": {
+        "count": 7,
+        "dataOverlayMode": "none",
+        "drilldown": "none",
+        "rowNumbers": false
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_events": {
+      "type": "splunk.table",
+      "title": "Recent workflow events",
+      "dataSources": {
+        "primary": "ds_events"
+      },
+      "options": {
+        "count": 8,
+        "dataOverlayMode": "none",
+        "drilldown": "none",
+        "rowNumbers": false
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    }
+  },
+  "layout": {
+    "tabs": {
+      "items": [
+        {
+          "layoutId": "default",
+          "label": "Overview"
+        }
+      ],
+      "options": {
+        "showTabBar": false
+      }
+    },
+    "layoutDefinitions": {
+      "default": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 100
+            }
+          },
+          {
+            "item": "viz_flow",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 100,
+              "w": 1200,
+              "h": 110
+            }
+          },
+          {
+            "item": "viz_context",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 210,
+              "w": 1200,
+              "h": 165
+            }
+          },
+          {
+            "item": "viz_total",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 375,
+              "w": 300,
+              "h": 120
+            }
+          },
+          {
+            "item": "viz_pending",
+            "type": "block",
+            "position": {
+              "x": 300,
+              "y": 375,
+              "w": 300,
+              "h": 120
+            }
+          },
+          {
+            "item": "viz_activated",
+            "type": "block",
+            "position": {
+              "x": 600,
+              "y": 375,
+              "w": 300,
+              "h": 120
+            }
+          },
+          {
+            "item": "viz_rejected",
+            "type": "block",
+            "position": {
+              "x": 900,
+              "y": 375,
+              "w": 300,
+              "h": 120
+            }
+          },
+          {
+            "item": "viz_distribution",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 495,
+              "w": 400,
+              "h": 345
+            }
+          },
+          {
+            "item": "viz_queue",
+            "type": "block",
+            "position": {
+              "x": 400,
+              "y": 495,
+              "w": 800,
+              "h": 345
+            }
+          },
+          {
+            "item": "viz_events",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 840,
+              "w": 1200,
+              "h": 350
+            }
+          }
+        ]
+      }
+    },
+    "options": {
+      "submitButton": false,
+      "submitOnDashboardLoad": true
+    }
+  }
+}
+</definition>
+</dashboard>

@@ -1,0 +1,16 @@
+{
+  "showTitleAndDescription": true,
+  "includeInToolbar": false,
+  "includeInVizSwitcher": false,
+  "showDrilldown": true,
+  "hasEventHandlers": true,
+  "config": {
+    "name": "Four Eyes base version loader",
+    "description": "Binds a base version selected in native Studio controls to the visible Studio fields.",
+    "category": "Custom",
+    "dataContract": {"requiredDataSources": ["primary"], "optionalDataSources": []},
+    "size": {"initialWidth": 1200, "initialHeight": 64},
+    "optionsSchema": {},
+    "editorConfig": []
+  }
+}

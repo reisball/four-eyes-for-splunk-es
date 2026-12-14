@@ -1,0 +1,491 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dashboard version="2" theme="light">
+  <label>Approvals</label>
+  <description>Approval queue for server-bound, inactive ES versions.</description>
+  <definition>
+{
+  "title": "Approvals",
+  "description": "Four-eyes approval for inactive, versioned ES detections",
+  "inputs": {
+    "input_status": {
+      "type": "input.dropdown",
+      "title": "Status",
+      "options": {
+        "token": "tok_status",
+        "defaultValue": "*",
+        "items": [
+          {
+            "label": "All",
+            "value": "*"
+          },
+          {
+            "label": "Pending",
+            "value": "pending"
+          },
+          {
+            "label": "Activated",
+            "value": "activated"
+          },
+          {
+            "label": "Rejected",
+            "value": "rejected"
+          },
+          {
+            "label": "Stale",
+            "value": "stale"
+          }
+        ]
+      }
+    }
+  },
+  "defaults": {
+    "tokens": {
+      "default": {
+        "tok_request_id": {
+          "value": ""
+        },
+        "tok_status": {
+          "value": "*"
+        },
+        "tok_refresh": {
+          "value": "0"
+        }
+      },
+      "four_eyes_action": {
+        "payload": {
+          "value": ""
+        }
+      }
+    }
+  },
+  "dataSources": {
+    "ds_pending": {
+      "type": "ds.search",
+      "name": "Pending requests",
+      "options": {
+        "query": "| inputlookup four_eyes_requests\n| eval _four_eyes_refresh=$tok_refresh|s$\n| stats count(eval(status=\"pending\")) as Pending"
+      }
+    },
+    "ds_rejected": {
+      "type": "ds.search",
+      "name": "Rejected requests",
+      "options": {
+        "query": "| inputlookup four_eyes_requests\n| eval _four_eyes_refresh=$tok_refresh|s$\n| stats count(eval(status=\"rejected\")) as Rejected"
+      }
+    },
+    "ds_total": {
+      "type": "ds.search",
+      "name": "All requests",
+      "options": {
+        "query": "| inputlookup four_eyes_requests\n| eval _four_eyes_refresh=$tok_refresh|s$\n| stats count as Total"
+      }
+    },
+    "ds_queue": {
+      "type": "ds.search",
+      "name": "Approval queue",
+      "options": {
+        "query": "| inputlookup four_eyes_requests\n| where $tok_status|s$=\"*\" OR ($tok_status|s$=\"activated\" AND status=\"approved\" AND release_status=\"activated\") OR ($tok_status|s$!=\"activated\" AND status=$tok_status|s$)\n| eval _four_eyes_refresh=$tok_refresh|s$, request_id=_key, Selection=if(_key=$tok_request_id|s$,\"● Selected\",\"▶ Open\"), Detection=detection_name, Change=case(change_type=\"update\",\"Change\",change_type=\"create\",\"New\",true(),change_type), Proposer=proposer, Version=coalesce(nullif(base_version,\"\"),\"—\").\" → \".candidate_version, ES_Version=coalesce(es_version,\"—\"), Status=case(status=\"staging\",\"Creating ES version\",status=\"pending\" AND release_status=\"staged_inactive\",\"Inactive and ready for review\",status=\"approved\" AND release_status=\"activated\",\"Activated\",release_status=\"activation_unverified\",\"Verifying activation\",release_status=\"blocked_gate\",\"Activation blocked\",status=\"staging_failed\",\"Staging failed\",status=\"pending\" AND source=\"dac_submission\",\"Legacy pending\",status=\"approved\" AND release_status=\"ready\",\"Legacy ready\",status=\"rejected\",\"Rejected\",status=\"stale\",\"Stale\",status=\"activated\",\"Legacy activated · unconfirmed\",true(),coalesce(status,\"Unknown\"))\n| sort 0 - proposed_at\n| table Selection request_id Detection Change Proposer Version ES_Version Status"
+      }
+    },
+    "ds_selected": {
+      "type": "ds.search",
+      "name": "Selected request",
+      "options": {
+        "query": "| inputlookup four_eyes_requests\n| where _key=$tok_request_id|s$\n| head 1\n| eval _four_eyes_refresh=$tok_refresh|s$\n| foureyesnonce\n| table _key detection_name app_name change_type proposer proposed_at reason base_version base_hash candidate_version candidate_hash candidate_model_hash candidate_conf_hash candidate_manifest candidate_manifest_hash semantic_diff semantic_diff_hash content_base_hash content_hash status decided_by decided_at decision_comment source release_status es_stanza_name es_detection_id es_version es_version_hash es_staged_content_hash es_previous_active_version es_active_version es_activation_verified staged_at activated_at delivery_error review_actor can_decide can_approve can_reject decision_token decision_error release_gate_enabled gate_reason"
+      }
+    },
+    "ds_request_summary": {
+      "type": "ds.chain",
+      "name": "Request summary",
+      "options": {
+        "extend": "ds_selected",
+        "query": "| eval Detection=detection_name, Description=reason, Proposer=proposer, Model=coalesce(nullif(base_version,\"\"),\"—\").\" → \".candidate_version, ES_Version=if(isnotnull(es_version) AND es_version!=\"\",\"v\".es_version.\" · \".case(status=\"approved\" AND release_status=\"activated\",\"activated\",release_status=\"activation_unverified\",\"Activation uncertain\",in(release_status,\"staged_inactive\",\"staged_rejected\"),\"staged inactive\",release_status=\"activated\",\"Status inconsistent\",true(),\"Status unknown\"),\"Legacy artifact\"), Status=case(status=\"staging\",\"Creating ES version\",status=\"pending\" AND release_status=\"staged_inactive\",\"Inactive and ready for review\",status=\"approved\" AND release_status=\"activated\",\"Activated\",release_status=\"activation_unverified\",\"Verifying activation\",release_status=\"blocked_gate\",\"Activation blocked\",status=\"staging_failed\",\"Staging failed\",status=\"pending\" AND source=\"dac_submission\",\"Legacy pending\",status=\"approved\" AND release_status=\"ready\",\"Legacy ready\",status=\"rejected\",\"Rejected\",status=\"stale\",\"Stale\",status=\"activated\",\"Legacy activated · unconfirmed\",true(),coalesce(status,\"Unknown\"))\n| table Detection Description Proposer Model ES_Version Status"
+      }
+    },
+    "ds_decision_context": {
+      "type": "ds.chain",
+      "name": "Decision context",
+      "options": {
+        "extend": "ds_selected",
+        "query": "| eval own=if(lower(review_actor)=lower(proposer),1,0), pending=if(status=\"pending\",1,0), gate_open=if(lower(release_gate_enabled)=\"true\",1,0), check_name=\"Activation gate\", result_state=if(gate_open=1,\"Ready\",\"Blocked\"), hint=if(gate_open=1,\"Approval can activate the bound ES version.\",\"Closed (\".coalesce(gate_reason,\"unknown\").\"): approval blocked; authorized independent reviewers can still reject.\")\n| appendpipe [ eval check_name=\"Reviewer and separation of duties\", result_state=case(pending=0,\"Already decided\", own=1,\"Self-approval blocked\", lower(can_decide)=\"true\",\"Independent review allowed\", true(),\"No reviewer authorization\"), hint=case(pending=0,\"Decided by \".coalesce(decided_by,\"unknown\"), own=1,\"A different reviewer must decide.\", lower(can_decide)=\"true\",\"Signed in as \".review_actor.\".\", true(),coalesce(decision_error,\"No valid reviewer authorization for this request.\")) ]\n| rename check_name AS Check result_state AS Result hint AS Hint\n| table Check Result Hint"
+      }
+    },
+    "ds_semantic_diff": {
+      "type": "ds.chain",
+      "name": "Semantic changes",
+      "options": {
+        "extend": "ds_selected",
+        "query": "| spath input=semantic_diff path={} output=change_json\n| mvexpand change_json\n| spath input=change_json output=Field path=path\n| spath input=change_json output=Before path=before\n| spath input=change_json output=After path=after\n| where NOT like(Field, \"%$missing\")\n| eval Field=replace(replace(Field, \"^/\", \"\"), \"/\", \" · \"), Before=mvjoin(Before, \", \"), After=mvjoin(After, \", \")\n| eval Before=if(isnull(Before) OR Before=\"\" OR Before=\"{\\\"$missing\\\": true}\", \"—\", Before), After=if(isnull(After) OR After=\"\" OR After=\"{\\\"$missing\\\": true}\", \"—\", After)\n| where NOT (Before=\"—\" AND After=\"—\")\n| table Field Before After"
+      }
+    },
+    "ds_raw_snapshots": {
+      "type": "ds.chain",
+      "name": "Technical artifact bindings",
+      "options": {
+        "extend": "ds_selected",
+        "query": "| table base_hash candidate_hash candidate_model_hash candidate_conf_hash candidate_manifest_hash semantic_diff_hash content_base_hash content_hash es_version es_version_hash es_staged_content_hash candidate_manifest\n| transpose 0\n| rename column AS Binding \"row 1\" AS Value\n| eval Binding=case(Binding=\"base_hash\",\"Base snapshot · SHA-256\",Binding=\"candidate_hash\",\"Candidate · SHA-256\",Binding=\"candidate_model_hash\",\"Candidate model · SHA-256\",Binding=\"candidate_conf_hash\",\"Candidate CONF · SHA-256\",Binding=\"candidate_manifest_hash\",\"Candidate manifest · SHA-256\",Binding=\"semantic_diff_hash\",\"Semantic diff · SHA-256\",Binding=\"content_base_hash\",\"Base content · SHA-256\",Binding=\"content_hash\",\"Candidate content · SHA-256\",Binding=\"es_version\",\"Bound ES version\",Binding=\"es_version_hash\",\"ES version · SHA-256\",Binding=\"es_staged_content_hash\",\"Staged ES content · SHA-256\",Binding=\"candidate_manifest\",\"Candidate manifest · JSON\",true(),Binding)\n| where isnotnull(Value) AND Value!=\"\"\n| table Binding Value"
+      }
+    },
+    "ds_activated": {
+      "type": "ds.search",
+      "name": "Activated ES versions",
+      "options": {
+        "query": "| inputlookup four_eyes_requests\n| eval _four_eyes_refresh=$tok_refresh|s$\n| stats count(eval(status=\"approved\" AND release_status=\"activated\")) as Activated"
+      }
+    },
+    "ds_action": {
+      "type": "ds.search",
+      "name": "Explicit authenticated workflow action",
+      "options": {
+        "query": "| makeresults | eval four_eyes_action_payload=$four_eyes_action:payload|s$ | where len(four_eyes_action_payload)&gt;0 | foureyesaction"
+      },
+      "queryParameters": {
+        "earliest": "-1m",
+        "latest": "now"
+      }
+    }
+  },
+  "visualizations": {
+    "viz_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## Four-eyes approval\nFour Eyes first saves an **inactive ES version**. A different Splunk identity reviews the exact bound version; approval activates only that version."
+      }
+    },
+    "viz_pending": {
+      "type": "splunk.singlevalue",
+      "title": "Pending",
+      "dataSources": {
+        "primary": "ds_pending"
+      },
+      "options": {
+        "majorColor": "#d9980c",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_rejected": {
+      "type": "splunk.singlevalue",
+      "title": "Rejected",
+      "dataSources": {
+        "primary": "ds_rejected"
+      },
+      "options": {
+        "majorColor": "#c84535",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_total": {
+      "type": "splunk.singlevalue",
+      "title": "Total",
+      "dataSources": {
+        "primary": "ds_total"
+      },
+      "options": {
+        "majorColor": "#006297",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      }
+    },
+    "viz_queue": {
+      "type": "splunk.table",
+      "title": "Approval queue",
+      "description": "Select ▶ Open or a row to review the request below.",
+      "dataSources": {
+        "primary": "ds_queue"
+      },
+      "options": {
+        "count": 8,
+        "dataOverlayMode": "none",
+        "rowNumbers": false
+      },
+      "eventHandlers": [
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokens": [
+              {
+                "key": "row.request_id.value",
+                "token": "tok_request_id"
+              }
+            ]
+          }
+        }
+      ],
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_request_summary": {
+      "type": "splunk.table",
+      "title": "Request",
+      "description": "Request status and staged ES version; not a live check that the version remains active.",
+      "dataSources": {
+        "primary": "ds_request_summary"
+      },
+      "options": {
+        "count": 1,
+        "dataOverlayMode": "none",
+        "rowNumbers": false
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_decision_context": {
+      "type": "splunk.table",
+      "title": "Decision context",
+      "description": "Gate, reviewer permissions, and separation of duties before each action.",
+      "dataSources": {
+        "primary": "ds_decision_context"
+      },
+      "options": {
+        "count": 2,
+        "dataOverlayMode": "none",
+        "rowNumbers": false
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_decision_actions": {
+      "type": "four_eyes_for_splunk_es.approval_decision_actions_studio1_v0103",
+      "title": "Approve or reject",
+      "dataSources": {
+        "primary": "ds_selected",
+        "action": "ds_action"
+      },
+      "options": {},
+      "eventHandlers": [
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokens": [
+              {
+                "key": "click.value",
+                "token": "tok_refresh"
+              }
+            ]
+          }
+        },
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokenNamespace": "four_eyes_action",
+            "tokens": [
+              {
+                "key": "click.action_payload",
+                "token": "payload"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "viz_semantic_diff": {
+      "type": "splunk.table",
+      "title": "Semantic changes",
+      "description": "Before/after comparison of the immutably bound candidate.",
+      "dataSources": {
+        "primary": "ds_semantic_diff"
+      },
+      "options": {
+        "count": 12,
+        "dataOverlayMode": "none",
+        "rowNumbers": false
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_raw_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## Technical artifact bindings\nRequests do not duplicate complete detection snapshots in workflow storage. This tab shows the immutably bound hashes, ES versions, and candidate manifest. Review the changes in the **Approval &amp; diff** tab."
+      }
+    },
+    "viz_raw_snapshots": {
+      "type": "splunk.table",
+      "title": "Hashes, ES binding, and candidate manifest",
+      "description": "Technical evidence of bound artifacts; long JSON values can be scrolled horizontally.",
+      "dataSources": {
+        "primary": "ds_raw_snapshots"
+      },
+      "options": {
+        "count": 1,
+        "dataOverlayMode": "none",
+        "rowNumbers": false
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    },
+    "viz_activated": {
+      "type": "splunk.singlevalue",
+      "title": "Activated",
+      "dataSources": {
+        "primary": "ds_activated"
+      },
+      "options": {
+        "majorColor": "#1a8929",
+        "sparklineDisplay": "off",
+        "trendDisplay": "off"
+      },
+      "description": "Requests with confirmed activation (approved and activated), not the count of currently active ES detections."
+    }
+  },
+  "layout": {
+    "tabs": {
+      "items": [
+        {
+          "layoutId": "layout_review",
+          "label": "Approval &amp; diff"
+        },
+        {
+          "layoutId": "layout_raw",
+          "label": "Technical raw data"
+        }
+      ],
+      "options": {
+        "showTabBar": true
+      }
+    },
+    "layoutDefinitions": {
+      "layout_review": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 95
+            }
+          },
+          {
+            "item": "viz_pending",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 95,
+              "w": 300,
+              "h": 120
+            }
+          },
+          {
+            "item": "viz_activated",
+            "type": "block",
+            "position": {
+              "x": 300,
+              "y": 95,
+              "w": 300,
+              "h": 120
+            }
+          },
+          {
+            "item": "viz_rejected",
+            "type": "block",
+            "position": {
+              "x": 600,
+              "y": 95,
+              "w": 300,
+              "h": 120
+            }
+          },
+          {
+            "item": "viz_total",
+            "type": "block",
+            "position": {
+              "x": 900,
+              "y": 95,
+              "w": 300,
+              "h": 120
+            }
+          },
+          {
+            "item": "viz_queue",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 215,
+              "w": 1200,
+              "h": 592
+            }
+          },
+          {
+            "item": "viz_decision_context",
+            "type": "block",
+            "position": {
+              "x": 600,
+              "y": 807,
+              "w": 600,
+              "h": 241
+            }
+          },
+          {
+            "item": "viz_request_summary",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 807,
+              "w": 600,
+              "h": 241
+            }
+          },
+          {
+            "item": "viz_decision_actions",
+            "type": "block",
+            "position": {
+              "x": 600,
+              "y": 1048,
+              "w": 600,
+              "h": 350
+            }
+          },
+          {
+            "item": "viz_semantic_diff",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 1048,
+              "w": 600,
+              "h": 350
+            }
+          }
+        ]
+      },
+      "layout_raw": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_raw_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 90
+            }
+          },
+          {
+            "item": "viz_raw_snapshots",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 90,
+              "w": 1200,
+              "h": 640
+            }
+          }
+        ]
+      }
+    },
+    "globalInputs": [
+      "input_status"
+    ],
+    "options": {
+      "submitButton": false,
+      "submitOnDashboardLoad": true
+    }
+  }
+}
+</definition>
+</dashboard>

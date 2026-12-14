@@ -1,0 +1,126 @@
+[]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[views/approval_queue]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[views/overview]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[views/creator]
+access = read : [ four_eyes_creator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[views/spl_workshop]
+access = read : [ four_eyes_creator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[views/operations]
+access = read : [ four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[views/system_status]
+access = read : [ four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[views/audit]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[visualizations]
+export = system
+
+[visualizations/approval_decision_actions_studio1_v0103]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = system
+
+[visualizations/creator_spl_editor_v0103]
+access = read : [ four_eyes_creator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = system
+
+[visualizations/creator_kv_editor_v0103]
+access = read : [ four_eyes_creator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = system
+
+[visualizations/creator_base_loader_studio1_v0103]
+access = read : [ four_eyes_creator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = system
+
+[visualizations/creator_submit_v0103]
+access = read : [ four_eyes_creator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = system
+
+[visualizations/search_builder_v0103]
+access = read : [ four_eyes_creator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = system
+
+[collections/four_eyes_requests]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, splunk-system-role, admin, sc_admin ], write : [ splunk-system-role, admin, sc_admin ]
+export = none
+
+[collections/four_eyes_events]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, splunk-system-role, admin, sc_admin ], write : [ splunk-system-role, admin, sc_admin ]
+export = none
+
+[collections/four_eyes_nonces]
+access = read : [ splunk-system-role, admin, sc_admin ], write : [ splunk-system-role, admin, sc_admin ]
+export = none
+
+[collections/four_eyes_claims]
+access = read : [ splunk-system-role, admin, sc_admin ], write : [ splunk-system-role, admin, sc_admin ]
+export = none
+
+[collections/four_eyes_control]
+access = read : [ splunk-system-role, admin, sc_admin ], write : [ splunk-system-role, admin, sc_admin ]
+export = none
+
+[collections/four_eyes_search_drafts]
+access = read : [ splunk-system-role, admin, sc_admin ], write : [ splunk-system-role, admin, sc_admin ]
+export = none
+
+[transforms-lookup/four_eyes_requests]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[transforms-lookup/four_eyes_events]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[transforms-lookup/four_eyes_nonces]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[transforms-lookup/four_eyes_claims]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[transforms-lookup/four_eyes_control]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[transforms-lookup/four_eyes_search_drafts]
+access = read : [ admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[commands/foureyesnonce]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[commands/foureyescarrier]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[commands/foureyesbuilder]
+access = read : [ four_eyes_creator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none
+
+[macros]
+access = read : [ four_eyes_viewer, four_eyes_creator, four_eyes_reviewer, four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
+export = system
+
+[commands/foureyesaction]
+access = read : [ four_eyes_creator, four_eyes_reviewer, admin, sc_admin ], write : [ admin, sc_admin ]
+export = none

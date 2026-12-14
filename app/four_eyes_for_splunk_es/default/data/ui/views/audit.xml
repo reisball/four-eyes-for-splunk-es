@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dashboard version="2" theme="light">
+  <label>Audit</label>
+  <description>Immutable event overview without decision or mutation actions.</description>
+  <definition>
+{
+  "title": "Audit",
+  "description": "All workflow and gate events, newest first",
+  "inputs": {
+    "input_request": {
+      "type": "input.text",
+      "title": "Request ID",
+      "options": {
+        "token": "tok_request_id",
+        "defaultValue": ""
+      }
+    },
+    "input_status": {
+      "type": "input.dropdown",
+      "title": "Status",
+      "options": {
+        "token": "tok_status",
+        "defaultValue": "*",
+        "items": [
+          {
+            "label": "All",
+            "value": "*"
+          },
+          {
+            "label": "Pending",
+            "value": "pending"
+          },
+          {
+            "label": "Activated",
+            "value": "activated"
+          },
+          {
+            "label": "Rejected",
+            "value": "rejected"
+          },
+          {
+            "label": "Staging failed",
+            "value": "staging_failed"
+          },
+          {
+            "label": "Stale / blocked",
+            "value": "stale"
+          }
+        ]
+      }
+    },
+    "input_actor": {
+      "type": "input.text",
+      "title": "Actor",
+      "options": {
+        "token": "tok_actor",
+        "defaultValue": ""
+      }
+    },
+    "input_type": {
+      "type": "input.text",
+      "title": "Event type",
+      "options": {
+        "token": "tok_event_type",
+        "defaultValue": ""
+      }
+    }
+  },
+  "defaults": {
+    "tokens": {
+      "default": {
+        "tok_request_id": {
+          "value": ""
+        },
+        "tok_status": {
+          "value": "*"
+        },
+        "tok_actor": {
+          "value": ""
+        },
+        "tok_event_type": {
+          "value": ""
+        },
+        "tok_refresh": {
+          "value": "0"
+        }
+      }
+    }
+  },
+  "dataSources": {
+    "ds_events": {
+      "type": "ds.search",
+      "name": "Audit events",
+      "options": {
+        "query": "| inputlookup four_eyes_events\n| eval _four_eyes_refresh=$tok_refresh|s$\n| lookup four_eyes_requests _key as request_id OUTPUT detection_name status release_status change_type proposer es_version\n| where ($tok_request_id|s$=\"\" OR request_id=$tok_request_id|s$) AND ($tok_status|s$=\"*\" OR status=$tok_status|s$ OR release_status=$tok_status|s$) AND ($tok_actor|s$=\"\" OR like(lower(actor), \"%\".lower($tok_actor|s$).\"%\")) AND ($tok_event_type|s$=\"\" OR like(lower(event_type), \"%\".lower($tok_event_type|s$).\"%\"))\n| eval Time=strftime(strptime(event_time,\"%Y-%m-%dT%H:%M:%SZ\"),\"%Y-%m-%d %H:%M:%S\"), Event=case(event_type=\"submitted\",\"Request submitted\",event_type=\"staged_inactive\",\"Inactive ES version staged\",event_type=\"staging_recovered\",\"ES staging recovered\",event_type=\"staging_failed\",\"ES staging failed\",event_type=\"activated\",\"ES version activated\",event_type=\"rejected\",\"Request rejected\",event_type=\"stale\",\"Request stale\",event_type=\"activation_unverified\",\"Activation not verified\",event_type=\"es_activation_gate_enabled\",\"Activation gate opened\",event_type=\"es_activation_gate_disabled\",\"Activation gate closed\",true(),replace(event_type,\"_\",\" \")), Actor=coalesce(actor,\"—\"), Detection=coalesce(detection_name,\"—\"), Request=coalesce(request_id,\"—\"), Operation=coalesce(operation_id,\"—\"), ES_Version=coalesce(es_version,\"—\"), Status=case(release_status=\"staged_inactive\",\"Review pending · ES inactive\",release_status=\"activated\",\"Activated\",release_status=\"staged_rejected\",\"Rejected · ES inactive\",release_status=\"blocked_stage\",\"Staging blocked\",release_status=\"activation_unverified\",\"Activation uncertain\",true(),coalesce(status,new_status,\"—\")), Transition=if(isnull(previous_status) OR previous_status=\"\",coalesce(new_status,\"—\"),previous_status.\" → \".new_status), Reason=if(isnull(comment) OR comment=\"\",\"—\",comment)\n| sort 0 - event_time\n| table Time Event Actor Detection ES_Version Request Operation Status Transition Reason"
+      }
+    }
+  },
+  "visualizations": {
+    "viz_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## Workflow audit\nImmutable workflow and gate events with request, detection, ES version, operation ID, status transition, and reason. See **[System status](/app/four_eyes_for_splunk_es/system_status)** for technical runtime errors."
+      }
+    },
+    "viz_events": {
+      "type": "splunk.table",
+      "title": "Traceable workflow history",
+      "description": "Each row records a workflow state change; newest first.",
+      "dataSources": {
+        "primary": "ds_events"
+      },
+      "options": {
+        "count": 20,
+        "dataOverlayMode": "none",
+        "drilldown": "none",
+        "rowNumbers": false
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    }
+  },
+  "layout": {
+    "tabs": {
+      "items": [
+        {
+          "layoutId": "default",
+          "label": "Audit"
+        }
+      ],
+      "options": {
+        "showTabBar": false
+      }
+    },
+    "layoutDefinitions": {
+      "default": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 90
+            }
+          },
+          {
+            "item": "viz_events",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 90,
+              "w": 1200,
+              "h": 570
+            }
+          }
+        ]
+      }
+    },
+    "globalInputs": [
+      "input_request",
+      "input_status",
+      "input_actor",
+      "input_type"
+    ],
+    "options": {
+      "submitButton": false,
+      "submitOnDashboardLoad": true
+    }
+  }
+}
+</definition>
+</dashboard>

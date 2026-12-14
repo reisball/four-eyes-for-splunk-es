@@ -1,0 +1,27 @@
+{
+  "showTitleAndDescription": true,
+  "includeInToolbar": true,
+  "includeInVizSwitcher": true,
+  "showDrilldown": true,
+  "hasEventHandlers": true,
+  "config": {
+    "name": "Four Eyes review and submission",
+    "description": "Final preview and session-bound submission of an inactive artifact.",
+    "category": "Custom",
+    "dataContract": {
+      "requiredDataSources": [
+        "primary"
+      ],
+      "optionalDataSources": [
+        "carrier",
+        "action"
+      ]
+    },
+    "size": {
+      "initialWidth": 1200,
+      "initialHeight": 520
+    },
+    "optionsSchema": {},
+    "editorConfig": []
+  }
+}

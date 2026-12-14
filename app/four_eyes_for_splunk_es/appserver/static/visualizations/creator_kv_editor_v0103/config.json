@@ -1,0 +1,16 @@
+{
+  "showTitleAndDescription": true,
+  "includeInToolbar": true,
+  "includeInVizSwitcher": true,
+  "showDrilldown": true,
+  "hasEventHandlers": true,
+  "config": {
+    "name": "Four Eyes row editor",
+    "description": "Dynamic editor for entity and threat object rows using a JSON-encoded token.",
+    "category": "Custom",
+    "dataContract": {"requiredDataSources": ["primary"], "optionalDataSources": []},
+    "size": {"initialWidth": 1200, "initialHeight": 280},
+    "optionsSchema": {},
+    "editorConfig": []
+  }
+}

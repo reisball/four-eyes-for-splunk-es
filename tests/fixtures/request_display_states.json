@@ -1,0 +1,19 @@
+{
+  "description": "Synthetic ledger rows: the old Demo OR predicate counted 5, the canonical approved/activated predicate counts 2. Activation history is not a live ES-active assertion.",
+  "activated_count": 2,
+  "rows": [
+    {"status":"approved","release_status":"activated","es_version":"1.1","expected_status":"Activated","expected_es":"v1.1 · activated"},
+    {"status":"approved","release_status":"activated","es_version":"1.0","expected_status":"Activated","expected_es":"v1.0 · activated","note":"Previously activated version; ledger alone cannot prove it is still current."},
+    {"status":"activated","release_status":"","es_version":"","expected_status":"Legacy activated · unconfirmed","expected_es":"Legacy artifact"},
+    {"status":"pending","release_status":"activated","es_version":"2.0","expected_status":"pending","expected_es":"v2.0 · Status inconsistent"},
+    {"status":"rejected","release_status":"activated","es_version":"2.1","expected_status":"Rejected","expected_es":"v2.1 · Status inconsistent"},
+    {"status":"pending","release_status":"staged_inactive","es_version":"3.0","expected_status":"Inactive and ready for review","expected_es":"v3.0 · staged inactive"},
+    {"status":"rejected","release_status":"staged_rejected","es_version":"3.1","expected_status":"Rejected","expected_es":"v3.1 · staged inactive"},
+    {"status":"pending","release_status":"activation_unverified","es_version":"4.0","expected_status":"Verifying activation","expected_es":"v4.0 · Activation uncertain"},
+    {"status":"stale","release_status":"blocked_gate","es_version":"4.1","expected_status":"Activation blocked","expected_es":"v4.1 · Status unknown"},
+    {"status":"approved","release_status":"ready","es_version":"","expected_status":"Legacy ready","expected_es":"Legacy artifact"},
+    {"status":"staging_failed","release_status":"blocked_stage","es_version":"","expected_status":"Staging failed","expected_es":"Legacy artifact"},
+    {"status":"stale","release_status":"blocked_es_drift","es_version":"5.0","expected_status":"Stale","expected_es":"v5.0 · Status unknown"},
+    {"status":null,"release_status":null,"es_version":null,"expected_status":"Unknown","expected_es":"Legacy artifact"}
+  ]
+}

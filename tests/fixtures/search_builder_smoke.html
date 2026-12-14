@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Four Eyes SPL Workshop · local fixtures</title></head>
+<body style="margin:0;background:#f3f5f7"><div id="root"></div>
+<script>
+(function(){
+ function source(rows){var fields=Array.from(new Set(rows.flatMap(Object.keys)));return {data:{fields:fields.map(name=>({name})),columns:fields.map(f=>rows.map(r=>r[f]===undefined?"":r[f]))}};}
+ var base={row_kind:"detection",base_request_id:"four-eyes-base",base_candidate_hash:"a".repeat(64),detection_id:"11111111-2222-4333-8444-555555555555",detection_name:"Mehrfache fehlgeschlagene Anmeldungen",base_version:"3",base_search:'index=auth sourcetype=linux_secure action="failure"\n| bin _time span=5m\n| stats count AS failed_attempts BY _time user host\n| where failed_attempts >= 20\n| sort 0 - failed_attempts',eligible_for_submit:"true",status:"approved",release_status:"activated"};
+ var listener,data={dataSources:{
+ primary:source([base,Object.assign({},base,{row_kind:"version"}),Object.assign({},base,{row_kind:"version",base_request_id:"four-eyes-history",base_version:"2",eligible_for_submit:"false"})]),
+ carrier:source([{workflow_actor:"alice",draft_token:"fixture-draft-token",builder_submit_token:"fixture-submit-token",can_submit:"true"}]),
+ macros:source([{macro_name:"four_eyes_authentication_filter",macro_app:"four_eyes_for_splunk_es",definition:'action="failure" OR action="success"'},{macro_name:"four_eyes_admin_accounts_filter",macro_app:"four_eyes_for_splunk_es",definition:'user="admin" OR user="root"'}]),
+ lookups:source([{lookup_name:"identity_lookup_expanded",lookup_app:"SA-IdentityManagement",lookup_fields:"identity, identity_tag, priority, watchlist, bunit"}])
+ }};
+ window.__fixture={events:[],requests:[],data,base,source,respond:"ok",update:function(){listener(data);}};
+ window.DashboardExtensionAPI={getDataSources:()=>data,addDataSourcesListener:fn=>{listener=fn;},triggerDrilldown:function(event){
+   window.__fixture.events.push(event);
+   var encoded=event.payload["click.action_payload"];if(!encoded)return;
+   var request=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))));
+   window.__fixture.requests.push(request);
+   if(window.__fixture.respond==="pending")return;
+   setTimeout(function(){
+     var response={ok:true,operation_id:request.payload.operation_id,verification:{read_back:true,queue_visible:true}};
+     if(request.operation==="draft"){
+       response.draft=Object.assign({_key:"fixture-draft",row_kind:"draft",detection_name:base.detection_name,updated_at:"2026-09-23",selected_macros:"[]",selected_lookups:"[]"},request.payload);
+     }else response.request={_key:"fixture-request",status:"pending",release_status:"staged_inactive"};
+     if(window.__fixture.respond==="missing-proof")response.verification={read_back:false};
+     if(window.__fixture.respond==="failed")response={ok:false,operation_id:request.payload.operation_id,error:"Fixture: Speichern fehlgeschlagen"};
+     data.dataSources.action=source([{four_eyes_operation_id:request.payload.operation_id,four_eyes_action_result:JSON.stringify(response)}]);
+     listener(data);
+   },20);
+ }};
+}());
+</script>
+<script src="../../app/four_eyes_for_splunk_es/appserver/static/visualizations/search_builder_v0103/visualization.js"></script>
+</body></html>

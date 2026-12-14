@@ -1,0 +1,102 @@
+import copy
+import pathlib
+import sys
+import types
+import unittest
+
+
+BIN = pathlib.Path(__file__).parents[1] / "app" / "four_eyes_for_splunk_es" / "bin"
+sys.path.insert(0, str(BIN))
+for name in ("splunk", "splunk.rest"):
+    sys.modules.setdefault(name, types.ModuleType(name))
+sys.modules["splunk"].rest = sys.modules["splunk.rest"]
+
+from four_eyes_es_delivery import SplunkESVersionDelivery
+from four_eyes_workflow import DetectionWorkflow
+from test_dac import model
+from test_es_delivery import FakeES
+from test_workflow import FakeRepository, allow_release
+
+
+class APIFirstEndToEndTests(unittest.TestCase):
+    def test_plain_name_and_authenticated_splunk_actor_reach_queue_unchanged(self):
+        repository=FakeRepository();es=FakeES()
+        workflow=DetectionWorkflow(repository,mutation_guard=allow_release,delivery=SplunkESVersionDelivery('system',requester=es))
+        value=model();value.update(name='test',author='forged-browser-author',version=1)
+        value['finding']={'title':'test','entity':None}
+        for field in ('how_to_implement','known_false_positives','asset_type','category'):value[field]=''
+        for field in ('data_source','analytic_story'):value[field]=[]
+        request,created=workflow.submit('author.example',{'change_type':'create','reason':'test','model':value})
+        self.assertTrue(created)
+        self.assertEqual(request['detection_name'],'test')
+        self.assertEqual(request['proposer'],'author.example')
+        self.assertEqual(request['release_status'],'staged_inactive')
+        self.assertEqual(request['status'],'pending')
+        self.assertEqual(es._saved()['action.correlationsearch.label'],'test')
+        self.assertEqual(es._saved()['action.notable.param.rule_title'],'test')
+        self.assertEqual(es._saved()['disabled'],'1')
+
+    def test_create_reject_update_and_later_activation_follow_es_history(self):
+        repository = FakeRepository()
+        es = FakeES()
+        delivery = SplunkESVersionDelivery("system", requester=es)
+        workflow = DetectionWorkflow(
+            repository,
+            mutation_guard=allow_release,
+            delivery=delivery,
+            now=lambda: "2026-09-07T19:00:00Z",
+        )
+
+        base = dict(
+            model(),
+            version=1,
+            search="index=old",
+            modification_date="2026-09-02",
+        )
+        created = workflow.submit("alice", {
+            "change_type": "create", "reason": "new", "model": base,
+        })[0]
+        self.assertEqual((created["es_version"], created["release_status"]), ("1.1", "staged_inactive"))
+        active = workflow.decide(
+            created, "approve", "bob", "reviewed", created["candidate_hash"],
+            nonce_key="create", gate_fingerprint="local-contract-fingerprint",
+        )
+        self.assertEqual((active["es_active_version"], es.active_version), ("1.1", "1.1"))
+
+        rejected_model = copy.deepcopy(model())
+        rejected_model["search"] = "index=rejected"
+        rejected = workflow.submit("alice", {
+            "change_type": "update", "reason": "candidate two",
+            "model": rejected_model, "base_model": base,
+        })[0]
+        self.assertEqual(rejected["es_previous_active_version"], "1.1")
+        self.assertEqual(es.active_version, "1.1")
+        rejected = workflow.decide(
+            rejected, "reject", "carol", "not acceptable", rejected["candidate_hash"],
+            nonce_key="reject",
+        )
+        self.assertEqual(rejected["release_status"], "staged_rejected")
+        self.assertEqual(es.active_version, "1.1")
+
+        final_model = copy.deepcopy(model())
+        final_model.update({
+            "version": 3,
+            "search": "index=approved",
+            "modification_date": "2026-09-07",
+        })
+        final = workflow.submit("alice", {
+            "change_type": "update", "reason": "candidate three",
+            "model": final_model, "base_model": base,
+        })[0]
+        self.assertEqual((final["es_version"], final["es_previous_active_version"]), ("1.3", "1.1"))
+        final = workflow.decide(
+            final, "approve", "dave", "approved", final["candidate_hash"],
+            nonce_key="final", gate_fingerprint="local-contract-fingerprint",
+        )
+        self.assertEqual((final["release_status"], es.active_version), ("activated", "1.3"))
+        self.assertEqual(es._saved()["search"], "index=approved")
+        self.assertEqual(workflow._ready_content_models(), [final_model])
+
+
+if __name__ == "__main__":
+    unittest.main()

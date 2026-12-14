@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dashboard version="2" theme="light">
+  <label>SPL Workshop</label>
+  <description>Develop a search, inspect results, and submit a change.</description>
+  <definition>
+{
+  "title": "SPL Workshop",
+  "description": "Develop a search, inspect results, and submit a change.",
+  "inputs": {},
+  "defaults": {
+    "tokens": {
+      "default": {
+        "tok_refresh": {
+          "value": "0"
+        },
+        "builder_preview": {
+          "value": "| makeresults | eval Hint=\"Run a search to see results.\""
+        },
+        "global_time.earliest": {
+          "value": "-24h@h"
+        },
+        "global_time.latest": {
+          "value": "now"
+        }
+      },
+      "four_eyes_action": {
+        "payload": {
+          "value": ""
+        }
+      }
+    }
+  },
+  "dataSources": {
+    "ds_builder": {
+      "type": "ds.search",
+      "name": "User-bound search context",
+      "options": {
+        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$ | foureyesbuilder"
+      }
+    },
+    "ds_macros": {
+      "type": "ds.search",
+      "name": "Visible search macros",
+      "options": {
+        "query": "| rest /servicesNS/-/-/admin/macros count=0\n| eval macro_name=replace(title, \"\\\\([0-9]+\\\\)$\", \"\"), macro_app='eai:acl.app'\n| where (isnull(args) OR args=\"\") AND NOT macro_app IN (\"DA-ESS-ContentUpdate\", \"DA-ESS-UEBAContent\") AND (like(lower(macro_name), \"%auth%\") OR like(lower(macro_name), \"%admin%\") OR like(lower(macro_name), \"%identity%\") OR like(lower(macro_name), \"%windows%\") OR macro_app=\"four_eyes_for_splunk_es\")\n| dedup macro_name\n| sort 0 macro_name\n| table macro_name macro_app definition"
+      }
+    },
+    "ds_lookups": {
+      "type": "ds.search",
+      "name": "Visible lookup definitions",
+      "options": {
+        "query": "| rest /servicesNS/-/-/data/transforms/lookups count=0\n| eval lookup_name=title, lookup_app='eai:acl.app', lookup_fields=fields_list\n| where NOT lookup_app IN (\"DA-ESS-ContentUpdate\", \"DA-ESS-UEBAContent\", \"DA-ESS-UEBA\", \"exposure-analytics\", \"python_upgrade_readiness_app\") AND (like(lower(lookup_name), \"%identity%\") OR like(lower(lookup_name), \"%user%\") OR like(lower(lookup_name), \"%admin%\") OR like(lower(lookup_name), \"%asset%\"))\n| dedup lookup_name\n| sort 0 lookup_name\n| table lookup_name lookup_app lookup_fields"
+      }
+    },
+    "ds_carrier": {
+      "type": "ds.search",
+      "name": "Session-bound action tokens",
+      "options": {
+        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$ | foureyescarrier | table workflow_actor draft_token builder_submit_token expires_at workflow_error can_submit release_gate_enabled gate_reason"
+      }
+    },
+    "ds_preview": {
+      "type": "ds.search",
+      "name": "SPL preview with the signed-in user's permissions",
+      "options": {
+        "query": "$builder_preview$ | head 100",
+        "queryParameters": {
+          "earliest": "$global_time.earliest$",
+          "latest": "$global_time.latest$"
+        }
+      }
+    },
+    "ds_action": {
+      "type": "ds.search",
+      "name": "Explicit authenticated workflow action",
+      "options": {
+        "query": "| makeresults | eval four_eyes_action_payload=$four_eyes_action:payload|s$ | where len(four_eyes_action_payload)&gt;0 | foureyesaction"
+      },
+      "queryParameters": {
+        "earliest": "-1m",
+        "latest": "now"
+      }
+    }
+  },
+  "visualizations": {
+    "viz_builder": {
+      "type": "four_eyes_for_splunk_es.search_builder_v0103",
+      "title": "",
+      "dataSources": {
+        "primary": "ds_builder",
+        "carrier": "ds_carrier",
+        "action": "ds_action",
+        "macros": "ds_macros",
+        "lookups": "ds_lookups"
+      },
+      "eventHandlers": [
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokens": [
+              {
+                "key": "click.preview_query",
+                "token": "builder_preview"
+              },
+              {
+                "key": "click.refresh",
+                "token": "tok_refresh"
+              },
+              {
+                "key": "click.earliest",
+                "token": "global_time.earliest"
+              },
+              {
+                "key": "click.latest",
+                "token": "global_time.latest"
+              }
+            ]
+          }
+        },
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokenNamespace": "four_eyes_action",
+            "tokens": [
+              {
+                "key": "click.action_payload",
+                "token": "payload"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "viz_preview": {
+      "type": "splunk.table",
+      "title": "Results",
+      "description": "Up to 100 rows. The search runs with your Splunk search permissions.",
+      "dataSources": {
+        "primary": "ds_preview"
+      },
+      "options": {
+        "count": 20,
+        "rowNumbers": true
+      },
+      "showProgressBar": true,
+      "showLastUpdated": true
+    }
+  },
+  "layout": {
+    "globalInputs": [],
+    "tabs": {
+      "items": [
+        {
+          "layoutId": "layout_builder",
+          "label": "SPL Workshop"
+        }
+      ],
+      "options": {
+        "showTabBar": false
+      }
+    },
+    "layoutDefinitions": {
+      "layout_builder": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_builder",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 760
+            }
+          },
+          {
+            "item": "viz_preview",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 760,
+              "w": 1200,
+              "h": 360
+            }
+          }
+        ]
+      }
+    },
+    "options": {
+      "submitButton": false,
+      "submitOnDashboardLoad": true
+    }
+  }
+}
+</definition>
+</dashboard>

@@ -1,0 +1,8 @@
+<nav search_view="search" color="#1a8929">
+  <view name="overview" default="true" />
+  <view name="approval_queue" />
+  <view name="creator" />
+  <view name="spl_workshop" />
+  <view name="system_status" />
+  <view name="audit" />
+</nav>

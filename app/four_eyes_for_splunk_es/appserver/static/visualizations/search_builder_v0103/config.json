@@ -1,0 +1,29 @@
+{
+  "showTitleAndDescription": true,
+  "includeInToolbar": true,
+  "includeInVizSwitcher": true,
+  "showDrilldown": true,
+  "hasEventHandlers": true,
+  "config": {
+    "name": "SPL Workshop",
+    "description": "SPL editor, building blocks, drafts, and a separate review step.",
+    "category": "Custom",
+    "dataContract": {
+      "requiredDataSources": [
+        "primary"
+      ],
+      "optionalDataSources": [
+        "carrier",
+        "macros",
+        "lookups",
+        "action"
+      ]
+    },
+    "size": {
+      "initialWidth": 1200,
+      "initialHeight": 760
+    },
+    "optionsSchema": {},
+    "editorConfig": []
+  }
+}

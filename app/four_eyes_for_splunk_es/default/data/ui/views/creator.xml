@@ -1,0 +1,1860 @@
+<?xml version="1.0" encoding="utf-8"?>
+<dashboard version="2" theme="light">
+  <label>Four Eyes for Splunk ES — Create or edit a detection</label>
+  <description>Create a structured detection, save an inactive ES version, and submit it for four-eyes approval.</description>
+  <definition>
+{
+  "title": "Four Eyes for Splunk ES — Create or edit a detection",
+  "description": "Guided detection editor with a server-bound base version and authenticated submission",
+  "inputs": {
+    "input_change_type": {
+      "type": "input.dropdown",
+      "title": "Change type",
+      "options": {
+        "token": "tok_change_type",
+        "defaultValue": "create",
+        "items": [
+          {
+            "label": "Create a detection",
+            "value": "create"
+          },
+          {
+            "label": "Edit an existing detection",
+            "value": "update"
+          }
+        ]
+      }
+    },
+    "input_base_detection": {
+      "type": "input.dropdown",
+      "title": "Detection",
+      "context": {
+        "formattedConfig": {
+          "number": {
+            "prefix": ""
+          }
+        },
+        "label": "&gt;primary | seriesByName(\"label\") | renameSeries(\"label\") | formatByType(formattedConfig)",
+        "value": "&gt;primary | seriesByName(\"value\") | renameSeries(\"value\") | formatByType(formattedConfig)"
+      },
+      "options": {
+        "token": "tok_base_detection",
+        "defaultValue": "",
+        "items": "&gt;frame(label, value) | objects()",
+        "selectFirstSearchResult": true
+      },
+      "dataSources": {
+        "primary": "ds_creator_detection_options"
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_update"
+          ]
+        }
+      }
+    },
+    "input_base_version": {
+      "type": "input.dropdown",
+      "title": "Base version",
+      "context": {
+        "formattedConfig": {
+          "number": {
+            "prefix": ""
+          }
+        },
+        "label": "&gt;primary | seriesByName(\"label\") | renameSeries(\"label\") | formatByType(formattedConfig)",
+        "value": "&gt;primary | seriesByName(\"value\") | renameSeries(\"value\") | formatByType(formattedConfig)"
+      },
+      "options": {
+        "token": "tok_base_request_id",
+        "defaultValue": "",
+        "items": "&gt;frame(label, value) | objects()",
+        "selectFirstSearchResult": true
+      },
+      "dataSources": {
+        "primary": "ds_creator_version_options"
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_update"
+          ]
+        }
+      }
+    },
+    "input_detection_id": {
+      "type": "input.text",
+      "title": "Detection UUID (optional for new detections)",
+      "options": {
+        "token": "tok_detection_id",
+        "defaultValue": ""
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_create"
+          ]
+        }
+      }
+    },
+    "input_name": {
+      "type": "input.text",
+      "title": "Detection name (required)",
+      "options": {
+        "token": "tok_name",
+        "defaultValue": ""
+      }
+    },
+    "input_security_domain": {
+      "type": "input.dropdown",
+      "title": "Security domain (required; default provided)",
+      "options": {
+        "token": "tok_security_domain",
+        "defaultValue": "Threat",
+        "items": [
+          {
+            "label": "Threat",
+            "value": "Threat"
+          },
+          {
+            "label": "Access",
+            "value": "Access"
+          },
+          {
+            "label": "Audit",
+            "value": "Audit"
+          },
+          {
+            "label": "Network",
+            "value": "Network"
+          },
+          {
+            "label": "Endpoint",
+            "value": "Endpoint"
+          },
+          {
+            "label": "Identity",
+            "value": "Identity"
+          }
+        ]
+      }
+    },
+    "input_description": {
+      "type": "input.text",
+      "title": "Description (required)",
+      "options": {
+        "token": "tok_description",
+        "defaultValue": ""
+      }
+    },
+    "input_earliest": {
+      "type": "input.text",
+      "title": "Earliest time (required; 0 = all time)",
+      "options": {
+        "token": "tok_earliest",
+        "defaultValue": "-24h@h"
+      }
+    },
+    "input_latest": {
+      "type": "input.text",
+      "title": "Latest time (required)",
+      "options": {
+        "token": "tok_latest",
+        "defaultValue": "now"
+      }
+    },
+    "input_output": {
+      "type": "input.dropdown",
+      "title": "Output type (required)",
+      "options": {
+        "token": "tok_output",
+        "defaultValue": "findings",
+        "items": [
+          {
+            "label": "Generate a finding",
+            "value": "findings"
+          },
+          {
+            "label": "Generate intermediate findings",
+            "value": "intermediate_findings"
+          },
+          {
+            "label": "Generate a finding and intermediate findings",
+            "value": "both"
+          },
+          {
+            "label": "No result object (legacy / hunting)",
+            "value": "none"
+          }
+        ]
+      }
+    },
+    "input_risk_message": {
+      "type": "input.text",
+      "title": "Default risk message (when the entity message is empty)",
+      "options": {
+        "token": "tok_risk_message",
+        "defaultValue": ""
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_intermediate"
+          ]
+        }
+      }
+    },
+    "input_finding_name": {
+      "type": "input.text",
+      "title": "Finding title (required for findings; placeholders optional)",
+      "options": {
+        "token": "tok_finding_name",
+        "defaultValue": ""
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_findings"
+          ]
+        }
+      }
+    },
+    "input_finding_entity": {
+      "type": "input.text",
+      "title": "Finding entity field (optional)",
+      "options": {
+        "token": "tok_finding_entity",
+        "defaultValue": ""
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_findings"
+          ]
+        }
+      }
+    },
+    "input_severity": {
+      "type": "input.dropdown",
+      "title": "Severity (required for findings; default provided)",
+      "options": {
+        "token": "tok_severity",
+        "defaultValue": "Medium",
+        "items": [
+          {
+            "label": "Informational",
+            "value": "Informational"
+          },
+          {
+            "label": "Low",
+            "value": "Low"
+          },
+          {
+            "label": "Medium",
+            "value": "Medium"
+          },
+          {
+            "label": "High",
+            "value": "High"
+          },
+          {
+            "label": "Critical",
+            "value": "Critical"
+          }
+        ]
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_findings"
+          ]
+        }
+      }
+    },
+    "input_comparator": {
+      "type": "input.dropdown",
+      "title": "Comparison operator (required; default provided)",
+      "options": {
+        "token": "tok_comparator",
+        "defaultValue": "greater than",
+        "items": [
+          {
+            "label": "Greater than",
+            "value": "greater than"
+          },
+          {
+            "label": "Less than",
+            "value": "less than"
+          },
+          {
+            "label": "Equal to",
+            "value": "equal to"
+          },
+          {
+            "label": "Not equal to",
+            "value": "not equal to"
+          }
+        ]
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_threshold"
+          ]
+        }
+      }
+    },
+    "input_threshold": {
+      "type": "input.text",
+      "title": "Threshold (required; default provided)",
+      "options": {
+        "token": "tok_threshold",
+        "defaultValue": "0"
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_threshold"
+          ]
+        }
+      }
+    },
+    "input_throttle": {
+      "type": "input.dropdown",
+      "title": "Throttling",
+      "options": {
+        "token": "tok_throttle",
+        "defaultValue": "0",
+        "items": [
+          {
+            "label": "Off",
+            "value": "0"
+          },
+          {
+            "label": "On",
+            "value": "1"
+          }
+        ]
+      }
+    },
+    "input_throttle_period": {
+      "type": "input.text",
+      "title": "Throttle period (required when throttling)",
+      "options": {
+        "token": "tok_throttle_period",
+        "defaultValue": ""
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_throttle"
+          ]
+        }
+      }
+    },
+    "input_throttle_fields": {
+      "type": "input.text",
+      "title": "Grouping fields",
+      "options": {
+        "token": "tok_throttle_fields",
+        "defaultValue": ""
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_throttle"
+          ]
+        }
+      }
+    },
+    "input_cron": {
+      "type": "input.text",
+      "title": "Cron schedule (required)",
+      "options": {
+        "token": "tok_cron",
+        "defaultValue": "*/5 * * * *"
+      }
+    },
+    "input_schedule_window": {
+      "type": "input.text",
+      "title": "Schedule window (required; default provided)",
+      "options": {
+        "token": "tok_schedule_window",
+        "defaultValue": "0"
+      }
+    },
+    "input_schedule_priority": {
+      "type": "input.dropdown",
+      "title": "Schedule priority (default provided)",
+      "options": {
+        "token": "tok_schedule_priority",
+        "defaultValue": "default",
+        "items": [
+          {
+            "label": "Default",
+            "value": "default"
+          },
+          {
+            "label": "Higher",
+            "value": "higher"
+          },
+          {
+            "label": "Highest",
+            "value": "highest"
+          }
+        ]
+      }
+    },
+    "input_reason": {
+      "type": "input.text",
+      "title": "Reason for change (required)",
+      "options": {
+        "token": "tok_reason",
+        "defaultValue": ""
+      }
+    },
+    "input_how_to_implement": {
+      "type": "input.text",
+      "title": "Implementation guidance (optional)",
+      "options": {
+        "token": "tok_how_to_implement",
+        "defaultValue": ""
+      }
+    },
+    "input_known_false_positives": {
+      "type": "input.text",
+      "title": "Known false positives (optional)",
+      "options": {
+        "token": "tok_known_false_positives",
+        "defaultValue": ""
+      }
+    },
+    "input_data_source": {
+      "type": "input.text",
+      "title": "Data sources (optional; comma-separated)",
+      "options": {
+        "token": "tok_data_source",
+        "defaultValue": ""
+      }
+    },
+    "input_analytic_story": {
+      "type": "input.text",
+      "title": "Analytic stories (optional; comma-separated)",
+      "options": {
+        "token": "tok_analytic_story",
+        "defaultValue": ""
+      }
+    },
+    "input_asset_type": {
+      "type": "input.text",
+      "title": "Asset type (optional)",
+      "options": {
+        "token": "tok_asset_type",
+        "defaultValue": ""
+      }
+    },
+    "input_category": {
+      "type": "input.text",
+      "title": "Category (optional)",
+      "options": {
+        "token": "tok_category",
+        "defaultValue": ""
+      }
+    },
+    "input_mitre_ids": {
+      "type": "input.text",
+      "title": "MITRE ATT&amp;CK techniques (optional)",
+      "options": {
+        "token": "tok_mitre_ids",
+        "defaultValue": ""
+      }
+    },
+    "input_analytic_type": {
+      "type": "input.dropdown",
+      "title": "Detection type (metadata; default provided)",
+      "options": {
+        "token": "tok_analytic_type",
+        "defaultValue": "TTP",
+        "items": [
+          {
+            "label": "TTP",
+            "value": "TTP"
+          },
+          {
+            "label": "Anomaly",
+            "value": "Anomaly"
+          },
+          {
+            "label": "Correlation",
+            "value": "Correlation"
+          },
+          {
+            "label": "Hunting",
+            "value": "Hunting"
+          }
+        ]
+      }
+    },
+    "input_model_status": {
+      "type": "input.dropdown",
+      "title": "Maturity (metadata; default provided)",
+      "options": {
+        "token": "tok_model_status",
+        "defaultValue": "production",
+        "items": [
+          {
+            "label": "production",
+            "value": "production"
+          },
+          {
+            "label": "experimental",
+            "value": "experimental"
+          },
+          {
+            "label": "deprecated",
+            "value": "deprecated"
+          }
+        ]
+      }
+    },
+    "input_finding_entity_type": {
+      "type": "input.dropdown",
+      "title": "Finding entity type (when an entity is set; default provided)",
+      "options": {
+        "token": "tok_finding_entity_type",
+        "defaultValue": "user",
+        "items": [
+          {
+            "label": "user",
+            "value": "user"
+          },
+          {
+            "label": "system",
+            "value": "system"
+          },
+          {
+            "label": "other",
+            "value": "other"
+          }
+        ]
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_findings"
+          ]
+        }
+      }
+    },
+    "input_finding_score": {
+      "type": "input.text",
+      "title": "Finding score (optional; default 0)",
+      "options": {
+        "token": "tok_finding_score",
+        "defaultValue": ""
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_findings"
+          ]
+        }
+      }
+    }
+  },
+  "defaults": {
+    "tokens": {
+      "default": {
+        "tok_refresh": {
+          "value": "0"
+        },
+        "tok_change_type": {
+          "value": "create"
+        },
+        "tok_base_detection": {
+          "value": ""
+        },
+        "tok_base_request_id": {
+          "value": ""
+        },
+        "tok_bound_base_request_id": {
+          "value": ""
+        },
+        "tok_base_candidate_hash": {
+          "value": ""
+        },
+        "tok_base_eligible": {
+          "value": "false"
+        },
+        "tok_base_status": {
+          "value": ""
+        },
+        "tok_detection_id": {
+          "value": ""
+        },
+        "tok_name": {
+          "value": ""
+        },
+        "tok_ui_dispatch_context": {
+          "value": ""
+        },
+        "tok_security_domain": {
+          "value": "Threat"
+        },
+        "tok_description": {
+          "value": ""
+        },
+        "tok_mode": {
+          "value": "Manual"
+        },
+        "tok_earliest": {
+          "value": "-24h@h"
+        },
+        "tok_latest": {
+          "value": "now"
+        },
+        "tok_output": {
+          "value": "findings"
+        },
+        "tok_risk_message": {
+          "value": ""
+        },
+        "tok_intermediate_score": {
+          "value": ""
+        },
+        "tok_finding_name": {
+          "value": ""
+        },
+        "tok_finding_description": {
+          "value": ""
+        },
+        "tok_finding_entity": {
+          "value": ""
+        },
+        "tok_investigation_type": {
+          "value": ""
+        },
+        "tok_severity": {
+          "value": "Medium"
+        },
+        "tok_default_owner": {
+          "value": ""
+        },
+        "tok_default_status": {
+          "value": ""
+        },
+        "tok_next_steps": {
+          "value": ""
+        },
+        "tok_recommended_actions": {
+          "value": ""
+        },
+        "tok_alert_type": {
+          "value": "number of results"
+        },
+        "tok_comparator": {
+          "value": "greater than"
+        },
+        "tok_threshold": {
+          "value": "0"
+        },
+        "tok_custom_condition": {
+          "value": ""
+        },
+        "tok_trigger_frequency": {
+          "value": "once"
+        },
+        "tok_throttle": {
+          "value": "0"
+        },
+        "tok_throttle_period": {
+          "value": ""
+        },
+        "tok_throttle_fields": {
+          "value": ""
+        },
+        "tok_cron": {
+          "value": "*/5 * * * *"
+        },
+        "tok_schedule_window": {
+          "value": "0"
+        },
+        "tok_schedule_priority": {
+          "value": "default"
+        },
+        "tok_reason": {
+          "value": ""
+        },
+        "tok_advanced": {
+          "value": "0"
+        },
+        "tok_search": {
+          "value": ""
+        },
+        "tok_entity_rows": {
+          "value": "[]"
+        },
+        "tok_threat_rows": {
+          "value": "[]"
+        },
+        "tok_additional_rows": {
+          "value": "[]"
+        },
+        "tok_imported_definition": {
+          "value": ""
+        },
+        "tok_imported_snapshot": {
+          "value": ""
+        },
+        "tok_how_to_implement": {
+          "value": ""
+        },
+        "tok_known_false_positives": {
+          "value": ""
+        },
+        "tok_data_source": {
+          "value": ""
+        },
+        "tok_analytic_story": {
+          "value": ""
+        },
+        "tok_asset_type": {
+          "value": ""
+        },
+        "tok_category": {
+          "value": ""
+        },
+        "tok_mitre_ids": {
+          "value": ""
+        },
+        "tok_analytic_type": {
+          "value": "TTP"
+        },
+        "tok_model_status": {
+          "value": "production"
+        },
+        "tok_finding_entity_type": {
+          "value": "user"
+        },
+        "tok_finding_score": {
+          "value": ""
+        },
+        "tok_annotation_rows": {
+          "value": "[]"
+        },
+        "tok_import_epoch": {
+          "value": "0"
+        }
+      },
+      "four_eyes_action": {
+        "payload": {
+          "value": ""
+        }
+      }
+    }
+  },
+  "dataSources": {
+    "ds_carrier": {
+      "type": "ds.search",
+      "name": "Authenticated actor and local release-gate carrier",
+      "options": {
+        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$ | foureyescarrier | table workflow_actor submit_token expires_at workflow_error release_gate_enabled can_submit can_manage_release_gate gate_reason"
+      }
+    },
+    "ds_creator_catalog": {
+      "type": "ds.search",
+      "name": "Server-bound detection and version catalog",
+      "options": {
+        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$ | foureyesbuilder"
+      }
+    },
+    "ds_creator_detection_options": {
+      "type": "ds.chain",
+      "name": "Native detection selection",
+      "options": {
+        "extend": "ds_creator_catalog",
+        "query": "| where row_kind=\"detection\"\n| eval label=if(eligible_for_submit=\"true\",\"✓ Active · \",\"○ No active base · \") . detection_name, value=detection_id\n| sort 0 detection_name\n| table label value"
+      }
+    },
+    "ds_creator_version_options": {
+      "type": "ds.chain",
+      "name": "Native base-version selection",
+      "options": {
+        "extend": "ds_creator_catalog",
+        "query": "| where row_kind=\"version\" AND detection_id=$tok_base_detection|s$\n| eval State_label=case(eligible_for_submit=\"true\",\"✓ active\",version_state=\"historical\",\"historical\",active_check=\"unavailable\",\"Check unavailable\",true(),\"inactive\"), label=\"Model v\" . base_version . \" · ES \" . coalesce(es_version,\"—\") . \" · \" . State_label, value=base_request_id, sort_active=if(eligible_for_submit=\"true\",0,1)\n| sort 0 sort_active - base_version\n| table label value"
+      }
+    },
+    "ds_creator_selected_base": {
+      "type": "ds.chain",
+      "name": "Selected server-bound base version",
+      "options": {
+        "extend": "ds_creator_catalog",
+        "query": "| where row_kind=\"version\" AND base_request_id=$tok_base_request_id|s$\n| eval selected=1, change_type=$tok_change_type|s$, bound_base_request_id=$tok_bound_base_request_id|s$\n| append [| makeresults | eval selected=0, change_type=$tok_change_type|s$, bound_base_request_id=$tok_bound_base_request_id|s$, candidate_model=\"\", base_request_id=\"\", base_candidate_hash=\"\", eligible_for_submit=\"false\", version_state=\"\"]\n| sort 0 - selected\n| head 1\n| table selected change_type bound_base_request_id base_request_id base_candidate_hash detection_id detection_name base_version es_version status release_status active_check version_state eligible_for_submit candidate_model"
+      }
+    },
+    "ds_creator_base_summary": {
+      "type": "ds.chain",
+      "name": "Readable base-version summary",
+      "options": {
+        "extend": "ds_creator_selected_base",
+        "query": "| where selected=1\n| eval Detection=detection_name, Model_version=\"v\" . base_version, ES_Version=if(len(es_version)&gt;0,es_version,\"—\"), Status=case(eligible_for_submit=\"true\",\"Active ES version\",version_state=\"historical\",\"Historical version\",active_check=\"unavailable\",\"Active-version check unavailable\",true(),\"Inactive version\"), Update_base=if(eligible_for_submit=\"true\",\"Yes\",\"No\")\n| table Detection Model_version ES_Version Status Update_base\n| rename ES_Version as \"ES version\", Update_base as \"Eligible update base\""
+      }
+    },
+    "ds_draft": {
+      "type": "ds.search",
+      "name": "Central creator draft",
+      "options": {
+        "query": "| makeresults\n| eval _four_eyes_refresh=$tok_refresh|s$,\n       change_type=$tok_change_type|s$,\n       detection_id=$tok_detection_id|s$,\n       name=$tok_name|s$,\n       ui_dispatch_context=$tok_ui_dispatch_context|s$,\n       security_domain=$tok_security_domain|s$,\n       description=$tok_description|s$,\n       mode=$tok_mode|s$,\n       earliest=$tok_earliest|s$,\n       latest=$tok_latest|s$,\n       output=$tok_output|s$,\n       risk_message=$tok_risk_message|s$,\n       intermediate_score=$tok_intermediate_score|s$,\n       finding_name=$tok_finding_name|s$,\n       finding_description=$tok_finding_description|s$,\n       finding_entity=$tok_finding_entity|s$,\n       investigation_type=$tok_investigation_type|s$,\n       severity=$tok_severity|s$,\n       default_owner=$tok_default_owner|s$,\n       default_status=$tok_default_status|s$,\n       next_steps=$tok_next_steps|s$,\n       recommended_actions=$tok_recommended_actions|s$,\n       alert_type=$tok_alert_type|s$,\n       comparator=$tok_comparator|s$,\n       threshold=$tok_threshold|s$,\n       custom_condition=$tok_custom_condition|s$,\n       trigger_frequency=$tok_trigger_frequency|s$,\n       throttle=$tok_throttle|s$,\n       throttle_period=$tok_throttle_period|s$,\n       throttle_fields=$tok_throttle_fields|s$,\n       cron=$tok_cron|s$,\n       schedule_window=$tok_schedule_window|s$,\n       schedule_priority=$tok_schedule_priority|s$,\n       reason=$tok_reason|s$,\n       advanced=$tok_advanced|s$,\n       search=$tok_search|s$,\n       entity_rows=$tok_entity_rows|s$,\n       threat_rows=$tok_threat_rows|s$,\n       additional_rows=$tok_additional_rows|s$,\n       imported_definition=$tok_imported_definition|s$,\n       imported_snapshot=$tok_imported_snapshot|s$,\n       how_to_implement=$tok_how_to_implement|s$,\n       known_false_positives=$tok_known_false_positives|s$,\n       data_source=$tok_data_source|s$,\n       analytic_story=$tok_analytic_story|s$,\n       asset_type=$tok_asset_type|s$,\n       category=$tok_category|s$,\n       mitre_ids=$tok_mitre_ids|s$,\n       analytic_type=$tok_analytic_type|s$,\n       model_status=$tok_model_status|s$,\n       finding_entity_type=$tok_finding_entity_type|s$,\n       finding_score=$tok_finding_score|s$,\n       annotation_rows=$tok_annotation_rows|s$\n| table change_type detection_id name ui_dispatch_context security_domain description mode earliest latest output risk_message intermediate_score finding_name finding_description finding_entity investigation_type severity default_owner default_status next_steps recommended_actions alert_type comparator threshold custom_condition trigger_frequency throttle throttle_period throttle_fields cron schedule_window schedule_priority reason advanced search entity_rows threat_rows additional_rows imported_definition imported_snapshot how_to_implement known_false_positives data_source analytic_story asset_type category mitre_ids analytic_type model_status finding_entity_type finding_score annotation_rows"
+      }
+    },
+    "ds_submit_draft": {
+      "type": "ds.chain",
+      "name": "Server-bound creator submission draft",
+      "options": {
+        "extend": "ds_draft",
+        "query": "| eval bound_base_request_id=$tok_bound_base_request_id|s$, base_candidate_hash=$tok_base_candidate_hash|s$, base_eligible=$tok_base_eligible|s$, base_status=$tok_base_status|s$"
+      }
+    },
+    "ds_spl_editor": {
+      "type": "ds.search",
+      "name": "SPL draft",
+      "options": {
+        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$, import_epoch=$tok_import_epoch|s$, editor_value=$tok_search|s$ | table editor_value import_epoch"
+      }
+    },
+    "ds_entities": {
+      "type": "ds.search",
+      "name": "Entity rows",
+      "options": {
+        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$, editor_kind=\"entity\", import_epoch=$tok_import_epoch|s$, editor_value=$tok_entity_rows|s$ | table editor_kind editor_value import_epoch"
+      }
+    },
+    "ds_threats": {
+      "type": "ds.search",
+      "name": "Threat rows",
+      "options": {
+        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$, editor_kind=\"threat\", import_epoch=$tok_import_epoch|s$, editor_value=$tok_threat_rows|s$ | table editor_kind editor_value import_epoch"
+      }
+    },
+    "ds_additional": {
+      "type": "ds.search",
+      "name": "Additional rows",
+      "options": {
+        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$, editor_kind=\"additional\", import_epoch=$tok_import_epoch|s$, editor_value=$tok_additional_rows|s$ | table editor_kind editor_value import_epoch"
+      }
+    },
+    "ds_action": {
+      "type": "ds.search",
+      "name": "Explicit authenticated workflow action",
+      "options": {
+        "query": "| makeresults | eval four_eyes_action_payload=$four_eyes_action:payload|s$ | where len(four_eyes_action_payload)&gt;0 | foureyesaction"
+      },
+      "queryParameters": {
+        "earliest": "-1m",
+        "latest": "now"
+      }
+    }
+  },
+  "visualizations": {
+    "viz_detection_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## Start &amp; context\nRequired fields are marked “required”; defaults can be retained. The description is also used as the finding description."
+      }
+    },
+    "viz_metadata_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "### Additional metadata · all optional"
+      }
+    },
+    "viz_search_help": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## Search &amp; schedule\nWrite the SPL search, then set the time range, schedule, and trigger condition."
+      }
+    },
+    "viz_spl_editor": {
+      "type": "four_eyes_for_splunk_es.creator_spl_editor_v0103",
+      "title": "SPL search (required)",
+      "dataSources": {
+        "primary": "ds_spl_editor"
+      },
+      "eventHandlers": [
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokens": [
+              {
+                "key": "click.value",
+                "token": "tok_search"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "viz_output_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## Results &amp; enrichment\nFindings require a title; placeholders and an entity are optional. Intermediate findings require at least one complete entity with type, score, and message. Detection type does not dictate output type."
+      }
+    },
+    "viz_entities": {
+      "type": "four_eyes_for_splunk_es.creator_kv_editor_v0103",
+      "title": "Intermediate entities",
+      "dataSources": {
+        "primary": "ds_entities"
+      },
+      "eventHandlers": [
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokens": [
+              {
+                "key": "click.value",
+                "token": "tok_entity_rows"
+              }
+            ]
+          }
+        }
+      ],
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_intermediate"
+          ]
+        }
+      }
+    },
+    "viz_threat_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "### Threat objects\nEach populated row requires a field and supported type. Incomplete rows are not silently discarded."
+      }
+    },
+    "viz_threats": {
+      "type": "four_eyes_for_splunk_es.creator_kv_editor_v0103",
+      "title": "Threat Objects",
+      "dataSources": {
+        "primary": "ds_threats"
+      },
+      "eventHandlers": [
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokens": [
+              {
+                "key": "click.value",
+                "token": "tok_threat_rows"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "viz_conditions_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "### Trigger condition &amp; throttling"
+      }
+    },
+    "viz_schedule_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "### Schedule"
+      }
+    },
+    "viz_four_eyes_intro": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "## Review &amp; submit\nCheck the summary. Submission creates a review request and does not activate a detection."
+      }
+    },
+    "viz_create_base_note": {
+      "type": "splunk.markdown",
+      "options": {
+        "markdown": "### New detection\nNo base version is required for a new detection. Submission creates a new, initially inactive ES version."
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_create"
+          ]
+        }
+      }
+    },
+    "viz_base_summary": {
+      "type": "splunk.table",
+      "title": "Selected base version",
+      "dataSources": {
+        "primary": "ds_creator_base_summary"
+      },
+      "options": {
+        "count": 1,
+        "showInternalFields": false,
+        "wrap": true
+      },
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_update"
+          ]
+        }
+      }
+    },
+    "viz_base_loader": {
+      "type": "four_eyes_for_splunk_es.creator_base_loader_studio1_v0103",
+      "title": "Automatic base-version binding",
+      "dataSources": {
+        "primary": "ds_creator_selected_base"
+      },
+      "eventHandlers": [
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokens": [
+              {
+                "key": "click.change_type",
+                "token": "tok_change_type"
+              },
+              {
+                "key": "click.detection_id",
+                "token": "tok_detection_id"
+              },
+              {
+                "key": "click.imported_definition",
+                "token": "tok_imported_definition"
+              },
+              {
+                "key": "click.imported_snapshot",
+                "token": "tok_imported_snapshot"
+              },
+              {
+                "key": "click.bound_base_request_id",
+                "token": "tok_bound_base_request_id"
+              },
+              {
+                "key": "click.base_candidate_hash",
+                "token": "tok_base_candidate_hash"
+              },
+              {
+                "key": "click.base_eligible",
+                "token": "tok_base_eligible"
+              },
+              {
+                "key": "click.base_status",
+                "token": "tok_base_status"
+              },
+              {
+                "key": "click.name",
+                "token": "tok_name"
+              },
+              {
+                "key": "click.description",
+                "token": "tok_description"
+              },
+              {
+                "key": "click.search",
+                "token": "tok_search"
+              },
+              {
+                "key": "click.earliest",
+                "token": "tok_earliest"
+              },
+              {
+                "key": "click.latest",
+                "token": "tok_latest"
+              },
+              {
+                "key": "click.security_domain",
+                "token": "tok_security_domain"
+              },
+              {
+                "key": "click.mode",
+                "token": "tok_mode"
+              },
+              {
+                "key": "click.output",
+                "token": "tok_output"
+              },
+              {
+                "key": "click.analytic_type",
+                "token": "tok_analytic_type"
+              },
+              {
+                "key": "click.model_status",
+                "token": "tok_model_status"
+              },
+              {
+                "key": "click.finding_name",
+                "token": "tok_finding_name"
+              },
+              {
+                "key": "click.finding_entity",
+                "token": "tok_finding_entity"
+              },
+              {
+                "key": "click.finding_score",
+                "token": "tok_finding_score"
+              },
+              {
+                "key": "click.finding_entity_type",
+                "token": "tok_finding_entity_type"
+              },
+              {
+                "key": "click.risk_message",
+                "token": "tok_risk_message"
+              },
+              {
+                "key": "click.entity_rows",
+                "token": "tok_entity_rows"
+              },
+              {
+                "key": "click.threat_rows",
+                "token": "tok_threat_rows"
+              },
+              {
+                "key": "click.mitre_ids",
+                "token": "tok_mitre_ids"
+              },
+              {
+                "key": "click.cron",
+                "token": "tok_cron"
+              },
+              {
+                "key": "click.schedule_window",
+                "token": "tok_schedule_window"
+              },
+              {
+                "key": "click.severity",
+                "token": "tok_severity"
+              },
+              {
+                "key": "click.comparator",
+                "token": "tok_comparator"
+              },
+              {
+                "key": "click.threshold",
+                "token": "tok_threshold"
+              },
+              {
+                "key": "click.throttle",
+                "token": "tok_throttle"
+              },
+              {
+                "key": "click.throttle_period",
+                "token": "tok_throttle_period"
+              },
+              {
+                "key": "click.throttle_fields",
+                "token": "tok_throttle_fields"
+              },
+              {
+                "key": "click.schedule_priority",
+                "token": "tok_schedule_priority"
+              },
+              {
+                "key": "click.additional_rows",
+                "token": "tok_additional_rows"
+              },
+              {
+                "key": "click.annotation_rows",
+                "token": "tok_annotation_rows"
+              },
+              {
+                "key": "click.advanced",
+                "token": "tok_advanced"
+              },
+              {
+                "key": "click.alert_type",
+                "token": "tok_alert_type"
+              },
+              {
+                "key": "click.trigger_frequency",
+                "token": "tok_trigger_frequency"
+              },
+              {
+                "key": "click.how_to_implement",
+                "token": "tok_how_to_implement"
+              },
+              {
+                "key": "click.known_false_positives",
+                "token": "tok_known_false_positives"
+              },
+              {
+                "key": "click.data_source",
+                "token": "tok_data_source"
+              },
+              {
+                "key": "click.analytic_story",
+                "token": "tok_analytic_story"
+              },
+              {
+                "key": "click.asset_type",
+                "token": "tok_asset_type"
+              },
+              {
+                "key": "click.category",
+                "token": "tok_category"
+              },
+              {
+                "key": "click.ui_dispatch_context",
+                "token": "tok_ui_dispatch_context"
+              },
+              {
+                "key": "click.intermediate_score",
+                "token": "tok_intermediate_score"
+              },
+              {
+                "key": "click.finding_description",
+                "token": "tok_finding_description"
+              },
+              {
+                "key": "click.investigation_type",
+                "token": "tok_investigation_type"
+              },
+              {
+                "key": "click.default_owner",
+                "token": "tok_default_owner"
+              },
+              {
+                "key": "click.default_status",
+                "token": "tok_default_status"
+              },
+              {
+                "key": "click.next_steps",
+                "token": "tok_next_steps"
+              },
+              {
+                "key": "click.recommended_actions",
+                "token": "tok_recommended_actions"
+              },
+              {
+                "key": "click.custom_condition",
+                "token": "tok_custom_condition"
+              },
+              {
+                "key": "click.import_epoch",
+                "token": "tok_import_epoch"
+              }
+            ]
+          }
+        }
+      ],
+      "containerOptions": {
+        "visibility": {
+          "showConditions": [
+            "condition_update"
+          ]
+        }
+      }
+    },
+    "viz_submit": {
+      "type": "four_eyes_for_splunk_es.creator_submit_v0103",
+      "title": "Summary and submission",
+      "dataSources": {
+        "primary": "ds_submit_draft",
+        "carrier": "ds_carrier",
+        "action": "ds_action"
+      },
+      "eventHandlers": [
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokens": [
+              {
+                "key": "click.value",
+                "token": "tok_refresh"
+              }
+            ]
+          }
+        },
+        {
+          "type": "drilldown.setToken",
+          "options": {
+            "tokenNamespace": "four_eyes_action",
+            "tokens": [
+              {
+                "key": "click.action_payload",
+                "token": "payload"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "layout": {
+    "tabs": {
+      "items": [
+        {
+          "layoutId": "layout_context",
+          "label": "1 · Context"
+        },
+        {
+          "layoutId": "layout_search",
+          "label": "2 · Search"
+        },
+        {
+          "layoutId": "layout_results",
+          "label": "3 · Results"
+        },
+        {
+          "layoutId": "layout_review",
+          "label": "4 · Submit"
+        }
+      ],
+      "options": {
+        "showTabBar": true
+      }
+    },
+    "layoutDefinitions": {
+      "layout_context": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_detection_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 64
+            }
+          },
+          {
+            "item": "input_change_type",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 64,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_base_detection",
+            "type": "input",
+            "position": {
+              "x": 400,
+              "y": 64,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_base_version",
+            "type": "input",
+            "position": {
+              "x": 800,
+              "y": 64,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "viz_create_base_note",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 148,
+              "w": 1200,
+              "h": 72
+            }
+          },
+          {
+            "item": "input_detection_id",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 220,
+              "w": 1200,
+              "h": 84
+            }
+          },
+          {
+            "item": "viz_base_summary",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 304,
+              "w": 1200,
+              "h": 112
+            }
+          },
+          {
+            "item": "viz_base_loader",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 416,
+              "w": 1200,
+              "h": 64
+            }
+          },
+          {
+            "item": "viz_metadata_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 480,
+              "w": 1200,
+              "h": 56
+            }
+          },
+          {
+            "item": "input_name",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 536,
+              "w": 800,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_security_domain",
+            "type": "input",
+            "position": {
+              "x": 800,
+              "y": 536,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_description",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 620,
+              "w": 1200,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_analytic_type",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 704,
+              "w": 600,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_model_status",
+            "type": "input",
+            "position": {
+              "x": 600,
+              "y": 704,
+              "w": 600,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_data_source",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 788,
+              "w": 600,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_analytic_story",
+            "type": "input",
+            "position": {
+              "x": 600,
+              "y": 788,
+              "w": 600,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_asset_type",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 872,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_category",
+            "type": "input",
+            "position": {
+              "x": 400,
+              "y": 872,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_mitre_ids",
+            "type": "input",
+            "position": {
+              "x": 800,
+              "y": 872,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_how_to_implement",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 956,
+              "w": 600,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_known_false_positives",
+            "type": "input",
+            "position": {
+              "x": 600,
+              "y": 956,
+              "w": 600,
+              "h": 84
+            }
+          }
+        ]
+      },
+      "layout_search": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_search_help",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 64
+            }
+          },
+          {
+            "item": "viz_spl_editor",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 64,
+              "w": 1200,
+              "h": 360
+            }
+          },
+          {
+            "item": "input_earliest",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 424,
+              "w": 600,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_latest",
+            "type": "input",
+            "position": {
+              "x": 600,
+              "y": 424,
+              "w": 600,
+              "h": 84
+            }
+          },
+          {
+            "item": "viz_schedule_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 508,
+              "w": 1200,
+              "h": 52
+            }
+          },
+          {
+            "item": "input_cron",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 560,
+              "w": 600,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_schedule_window",
+            "type": "input",
+            "position": {
+              "x": 600,
+              "y": 560,
+              "w": 300,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_schedule_priority",
+            "type": "input",
+            "position": {
+              "x": 900,
+              "y": 560,
+              "w": 300,
+              "h": 84
+            }
+          },
+          {
+            "item": "viz_conditions_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 644,
+              "w": 1200,
+              "h": 52
+            }
+          },
+          {
+            "item": "input_comparator",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 696,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_threshold",
+            "type": "input",
+            "position": {
+              "x": 400,
+              "y": 696,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_throttle",
+            "type": "input",
+            "position": {
+              "x": 800,
+              "y": 696,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_throttle_period",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 780,
+              "w": 600,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_throttle_fields",
+            "type": "input",
+            "position": {
+              "x": 600,
+              "y": 780,
+              "w": 600,
+              "h": 84
+            }
+          }
+        ]
+      },
+      "layout_results": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_output_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 64
+            }
+          },
+          {
+            "item": "input_output",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 64,
+              "w": 800,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_severity",
+            "type": "input",
+            "position": {
+              "x": 800,
+              "y": 64,
+              "w": 400,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_finding_name",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 148,
+              "w": 1200,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_finding_entity",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 232,
+              "w": 600,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_finding_entity_type",
+            "type": "input",
+            "position": {
+              "x": 600,
+              "y": 232,
+              "w": 300,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_finding_score",
+            "type": "input",
+            "position": {
+              "x": 900,
+              "y": 232,
+              "w": 300,
+              "h": 84
+            }
+          },
+          {
+            "item": "input_risk_message",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 316,
+              "w": 1200,
+              "h": 84
+            }
+          },
+          {
+            "item": "viz_entities",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 400,
+              "w": 1200,
+              "h": 405
+            }
+          },
+          {
+            "item": "viz_threat_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 805,
+              "w": 1200,
+              "h": 205
+            }
+          },
+          {
+            "item": "viz_threats",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 1010,
+              "w": 1200,
+              "h": 362
+            }
+          }
+        ]
+      },
+      "layout_review": {
+        "type": "grid",
+        "structure": [
+          {
+            "item": "viz_four_eyes_intro",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 0,
+              "w": 1200,
+              "h": 64
+            }
+          },
+          {
+            "item": "input_reason",
+            "type": "input",
+            "position": {
+              "x": 0,
+              "y": 64,
+              "w": 1200,
+              "h": 84
+            }
+          },
+          {
+            "item": "viz_submit",
+            "type": "block",
+            "position": {
+              "x": 0,
+              "y": 148,
+              "w": 1200,
+              "h": 408
+            }
+          }
+        ]
+      }
+    },
+    "options": {
+      "submitButton": false,
+      "submitOnDashboardLoad": true
+    }
+  },
+  "expressions": {
+    "conditions": {
+      "condition_create": {
+        "name": "New detection",
+        "value": "$tok_change_type$ = \"create\""
+      },
+      "condition_update": {
+        "name": "Edit an existing detection",
+        "value": "$tok_change_type$ = \"update\""
+      },
+      "condition_findings": {
+        "name": "Finding output",
+        "value": "$tok_output$ = \"findings\" or\n$tok_output$ = \"both\""
+      },
+      "condition_intermediate": {
+        "name": "Intermediate finding output",
+        "value": "$tok_output$ = \"intermediate_findings\" or\n$tok_output$ = \"both\""
+      },
+      "condition_threshold": {
+        "name": "Threshold output",
+        "value": "$tok_alert_type$ != \"custom\""
+      },
+      "condition_throttle": {
+        "name": "Throttling enabled",
+        "value": "$tok_throttle$ = \"1\""
+      }
+    }
+  }
+}
+</definition>
+</dashboard>

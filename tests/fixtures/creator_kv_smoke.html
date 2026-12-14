@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Four Eyes Creator · local row fixtures</title><style>/* Installed Splunk shell styles inherited by custom srcdoc visualizations. */
+body{min-width:960px}input:not([type]){width:206px}.row{margin-left:-20px}.row::before,.row::after{display:table;content:""}</style>
+</head>
+<body style="margin:0"><div id="root" style="height:405px"></div>
+<script>
+(function(){
+ var kind=new URLSearchParams(location.search).get('kind')||'entity';
+ var rows=kind==='entity'?[{entity:'user',score:'70',type:'user',message:'Risiko für $user$'}]:[{key:'dest',value:'system'}];
+ var fields=['editor_kind','editor_value','import_epoch'];
+ var data={dataSources:{primary:{data:{fields:fields.map(name=>({name})),columns:[[kind],[JSON.stringify(rows)],['1']]}}}};
+ window.__fixture={events:[]};
+ window.DashboardExtensionAPI={getDataSources:()=>data,addDataSourcesListener:()=>{},triggerDrilldown:event=>__fixture.events.push(event)};
+}());
+</script>
+<script src="../../app/four_eyes_for_splunk_es/appserver/static/visualizations/creator_kv_editor_v0103/visualization.js"></script>
+</body></html>
