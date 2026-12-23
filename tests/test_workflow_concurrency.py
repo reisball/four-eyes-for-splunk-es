@@ -18,6 +18,8 @@ class AtomicRepository(FakeRepository):
             existing=self.claims.get(claim['_key'])
             if existing:return existing['owner_id']==claim['owner_id']
             self.claims[claim['_key']]=copy.deepcopy(claim);return True
+    def get_claim_optional(self,key):
+        with self.lock:return copy.deepcopy(self.claims.get(key))
     def update(self,record):
         with self.lock:self.writes.append(copy.deepcopy(record));super().update(record)
 
@@ -77,5 +79,48 @@ class APIFirstConcurrencyTests(ConcurrencyTests):
         self.assertCountEqual(result,['approved','conflict'])
         self.assertEqual(sum(x['release_status']=='activated' for x in self.repo.records.values()),1)
         self.assertEqual(self.delivery.activation_calls,1)
+
+class RetryGenerationConcurrencyTests(unittest.TestCase):
+    """Superseding claims after a confirmed non-activation keeps exclusion exact."""
+    def setUp(self):
+        self.repo=AtomicRepository();self.delivery=FakeDelivery()
+        self.workflow=DetectionWorkflow(self.repo,mutation_guard=allow_release,delivery=self.delivery)
+        self.record=self.workflow.submit('alice',{'change_type':'create','model':dict(model(),version=1),'reason':'test'})[0]
+    def fail_once(self,verify_call):
+        self.delivery.unavailable_on=verify_call
+        with self.assertRaises(TransitionError):
+            self.workflow.decide(self.record,'approve','bob','reviewed',self.record['candidate_hash'])
+        self.delivery.unavailable_on=0;self.delivery.verify_calls=0;self.repo.writes=[]
+        return self.repo.get(self.record['_key'])
+    def race(self,record):
+        self.repo.barrier=threading.Barrier(2)
+        def decide(index):
+            w=DetectionWorkflow(self.repo,mutation_guard=allow_release,delivery=self.delivery)
+            try:return w.decide(record,'approve','bob' if index==0 else 'carol','reviewed',record['candidate_hash'])['status']
+            except TransitionError:return 'conflict'
+        with ThreadPoolExecutor(max_workers=2) as pool:return list(pool.map(decide,[0,1]))
+    def test_retry_after_failure_before_the_version_claim_excludes_concurrent_approvals(self):
+        record=self.fail_once(2)
+        self.assertCountEqual(self.race(record),['approved','conflict'])
+        self.assertEqual(self.delivery.activation_calls,1)
+        self.assertEqual(sum(x['release_status']=='activated' for x in self.repo.records.values()),1)
+    def test_retry_after_failure_after_the_version_claim_excludes_concurrent_approvals(self):
+        record=self.fail_once(3)
+        self.assertCountEqual(self.race(record),['approved','conflict'])
+        self.assertEqual(self.delivery.activation_calls,1)
+        self.assertEqual(sum(x['release_status']=='activated' for x in self.repo.records.values()),1)
+        phases=sorted(claim['phase'] for claim in self.repo.claims.values())
+        self.assertEqual(phases.count('activated'),2)
+        self.assertEqual(phases.count('superseded'),2)
+    def test_a_claimed_attempt_in_flight_is_never_superseded_by_another_caller(self):
+        self.delivery.unavailable_on=4
+        with self.assertRaises(TransitionError):
+            self.workflow.decide(self.record,'approve','bob','reviewed',self.record['candidate_hash'])
+        self.delivery.unavailable_on=0
+        record=self.repo.get(self.record['_key'])
+        self.assertEqual(record['release_status'],'activation_unverified')
+        with self.assertRaises(TransitionError):
+            self.workflow.decide(record,'approve','carol','reviewed',record['candidate_hash'])
+        self.assertEqual({claim['phase'] for claim in self.repo.claims.values()},{'activation_unverified'})
 
 if __name__=='__main__':unittest.main()

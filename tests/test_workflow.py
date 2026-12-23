@@ -28,6 +28,7 @@ class FakeRepository:
     def create_claim_once(self, claim):
         if claim["_key"] in self.claims: return False
         self.claims[claim["_key"]] = copy.deepcopy(claim); return True
+    def get_claim_optional(self, key): return copy.deepcopy(self.claims.get(key))
     def update_claim(self, claim): self.claims[claim["_key"]] = copy.deepcopy(claim)
     def append_event(self, event): self.events.append(copy.deepcopy(event))
 
@@ -44,6 +45,9 @@ class FakeDelivery:
         self.active = False
         self.stage_calls = []
         self.activation_calls = 0
+        self.verify_calls = 0
+        self.unavailable_on = 0
+        self.conflict_on = 0
 
     def stage(self, candidate, change_type, base_model=None, recover=False):
         self.stage_calls.append((change_type, copy.deepcopy(base_model), recover))
@@ -59,7 +63,10 @@ class FakeDelivery:
         }
 
     def verify_staged(self, record, candidate):
-        if self.drift:
+        self.verify_calls += 1
+        if self.verify_calls == self.unavailable_on:
+            raise ESDeliveryUnavailable("staged version read timed out")
+        if self.drift or self.verify_calls == self.conflict_on:
             raise ESDeliveryConflict("staged content changed")
         if record["es_detection_id"] != candidate["model"]["id"]:
             raise ESDeliveryConflict("identity changed")
@@ -352,7 +359,7 @@ class APIFirstWorkflowTests(unittest.TestCase):
         self.assertEqual((recovered["status"], recovered["release_status"]), ("approved", "activated"))
         self.assertTrue(recovered["es_activation_verified"])
 
-    def test_gate_change_before_activation_never_becomes_ambiguous(self):
+    def test_gate_change_before_activation_stays_recoverable_and_never_ambiguous(self):
         record = self.submit()
         calls = []
 
@@ -369,9 +376,109 @@ class APIFirstWorkflowTests(unittest.TestCase):
             workflow.decide(
                 record, "approve", "bob", "reviewed", record["candidate_hash"], nonce_key="gate"
             )
-        self.assertEqual(self.repo.records[record["_key"]]["release_status"], "blocked_gate")
+        stored = self.repo.records[record["_key"]]
+        self.assertEqual((stored["status"], stored["release_status"]), ("pending", "staged_inactive"))
         self.assertEqual(self.delivery.activation_calls, 0)
         self.assertEqual(calls, [("activate", ""), ("activate", "fp")])
+        self.assertEqual({claim["phase"] for claim in self.repo.claims.values()}, {"superseded"})
+        self.assertEqual(self.repo.events[-1]["event_type"], "activation_not_attempted")
+        reopened = self.workflow.decide(
+            stored, "approve", "bob", "reviewed", record["candidate_hash"],
+            nonce_key="gate-reopened", gate_fingerprint="local-contract-fingerprint",
+        )
+        self.assertEqual((reopened["status"], reopened["release_status"]), ("approved", "activated"))
+        self.assertEqual(self.delivery.activation_calls, 1)
+
+    def test_unavailable_verification_after_the_version_claim_keeps_the_request_open(self):
+        record = self.submit()
+        self.delivery.unavailable_on = 3
+        with self.assertRaisesRegex(TransitionError, "stays open for a retry"):
+            self.workflow.decide(
+                record, "approve", "bob", "reviewed", record["candidate_hash"],
+                nonce_key="flaky", gate_fingerprint="local-contract-fingerprint",
+            )
+        stored = self.repo.records[record["_key"]]
+        self.assertEqual((stored["status"], stored["release_status"]), ("pending", "staged_inactive"))
+        self.assertIn("timed out", stored["delivery_error"])
+        self.assertEqual(self.delivery.activation_calls, 0)
+        self.assertEqual(
+            {(claim["claim_kind"], claim["phase"]) for claim in self.repo.claims.values()},
+            {("request_transition", "superseded"), ("content_release", "superseded")},
+        )
+        retried = self.workflow.decide(
+            stored, "approve", "bob", "reviewed", record["candidate_hash"],
+            nonce_key="retry", gate_fingerprint="local-contract-fingerprint",
+        )
+        self.assertEqual((retried["status"], retried["release_status"]), ("approved", "activated"))
+        self.assertEqual(retried["delivery_error"], "")
+        self.assertEqual(self.delivery.activation_calls, 1)
+        self.assertEqual(len(self.repo.claims), 4)
+
+    def test_unavailable_verification_before_the_version_claim_keeps_the_request_open(self):
+        record = self.submit()
+        self.delivery.unavailable_on = 2
+        with self.assertRaisesRegex(TransitionError, "stays open for a retry"):
+            self.workflow.decide(
+                record, "approve", "bob", "reviewed", record["candidate_hash"],
+                nonce_key="flaky", gate_fingerprint="local-contract-fingerprint",
+            )
+        stored = self.repo.records[record["_key"]]
+        self.assertEqual((stored["status"], stored["release_status"]), ("pending", "staged_inactive"))
+        self.assertEqual(
+            {(claim["claim_kind"], claim["phase"]) for claim in self.repo.claims.values()},
+            {("request_transition", "superseded")},
+        )
+        retried = self.workflow.decide(
+            stored, "approve", "carol", "reviewed", record["candidate_hash"],
+            nonce_key="retry", gate_fingerprint="local-contract-fingerprint",
+        )
+        self.assertEqual(retried["release_status"], "activated")
+        self.assertEqual(retried["decided_by"], "carol")
+
+    def test_drift_stales_the_candidate_but_frees_the_unchanged_base(self):
+        record = self.submit("update")
+        self.delivery.conflict_on = 3
+        with self.assertRaisesRegex(TransitionError, "changed before activation"):
+            self.workflow.decide(
+                record, "approve", "bob", "reviewed", record["candidate_hash"],
+                nonce_key="drift", gate_fingerprint="local-contract-fingerprint",
+            )
+        stored = self.repo.records[record["_key"]]
+        self.assertEqual((stored["status"], stored["release_status"]), ("stale", "blocked_es_drift"))
+        self.assertEqual(self.delivery.activation_calls, 0)
+        phases = {claim["claim_kind"]: claim["phase"] for claim in self.repo.claims.values()}
+        self.assertEqual(phases, {"request_transition": "stale", "content_release": "superseded"})
+        competing = self.workflow.submit("alice", {
+            "change_type": "update", "reason": "second candidate",
+            "model": dict(model(), search="index=other"),
+            "base_model": dict(model(), version=1, search="index=old", modification_date="2026-09-02"),
+        })[0]
+        approved = self.workflow.decide(
+            competing, "approve", "bob", "reviewed", competing["candidate_hash"],
+            nonce_key="competing", gate_fingerprint="local-contract-fingerprint",
+        )
+        self.assertEqual(approved["release_status"], "activated")
+
+    def test_closed_gate_reconciliation_stays_recoverable_until_the_gate_reopens(self):
+        record = self.submit()
+        self.delivery.unavailable_after_activation = True
+        with self.assertRaisesRegex(TransitionError, "reconciliation"):
+            self.workflow.decide(
+                record, "approve", "bob", "reviewed", record["candidate_hash"],
+                nonce_key="unverified", gate_fingerprint="local-contract-fingerprint",
+            )
+        self.delivery.unavailable_after_activation = False
+        self.delivery.active = False
+        closed = DetectionWorkflow(self.repo, now=lambda: "now", delivery=self.delivery)
+        unchanged = closed.reconcile(record["_key"], "operator")
+        self.assertEqual(
+            (unchanged["status"], unchanged["release_status"]), ("pending", "activation_unverified")
+        )
+        self.assertEqual(self.delivery.activation_calls, 1)
+        recovered = self.workflow.reconcile(record["_key"], "operator")
+        self.assertEqual((recovered["status"], recovered["release_status"]), ("approved", "activated"))
+        self.assertEqual(recovered["decided_by"], "bob")
+        self.assertEqual(self.delivery.activation_calls, 2)
 
     def test_staging_failure_is_persisted_and_fails_closed(self):
         def fail_stage(*_args, **_kwargs):
