@@ -65,6 +65,20 @@ closed gate are recoverable this way; observed drift still stales the drifted
 candidate. Reconciliation while the gate is closed changes nothing; reopen the
 gate and reconcile again.
 
+A native ES write whose ledger write failed leaves the request behind its real
+state, and the submit or decide call reports `outcome: unknown` rather than
+success. Reconciliation repairs exactly these two cases. A request left in
+`staging` is completed from the version ES already holds, without staging a
+second one; if the staged version is gone it is staged once and the proposer can
+resubmit. An approval whose activation succeeded is completed with the deciding
+reviewer, comment and candidate hash recorded with the claim before the native
+call, after verifying that ES runs exactly that version.
+
+An approval interrupted before its activation request cannot be told apart from
+one still in flight, so reconciliation observes it and changes nothing: it never
+adopts, stales or supersedes such an attempt. Confirm against native ES state
+before intervening.
+
 Claims fail closed rather than being automatically leased/deleted. Investigate
 ambiguous KV writes or interruptions against authoritative request and native ES
 state. ES/DLX calls can time out after a partial operation; a timeout does not mean

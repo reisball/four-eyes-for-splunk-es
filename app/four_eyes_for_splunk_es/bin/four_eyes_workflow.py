@@ -16,7 +16,7 @@ from four_eyes_dac import (
     content_models_hash,
     validate_model,
 )
-from four_eyes_logic import TransitionError, validate_decision
+from four_eyes_logic import PersistenceVerificationError, TransitionError, validate_decision
 from four_eyes_es_delivery import (
     ESDeliveryConflict,
     ESDeliveryError,
@@ -115,20 +115,24 @@ class DetectionWorkflow:
         )
 
     def _stage_record(self, record, candidate, change_type, base_model, actor, reason, recover=False):
+        delivery = self._require_delivery()
         try:
-            binding = self._require_delivery().stage(
+            binding = delivery.stage(
                 candidate, change_type, base_model=base_model, recover=recover
             )
-        except (ESDeliveryConflict, ESDeliveryUnavailable) as exc:
+        except Exception as exc:
+            # An unexpected failure is as unknown as a delivery failure: persist
+            # it so the staging intent stays recoverable instead of in progress.
+            detail = str(exc) if isinstance(exc, ESDeliveryError) else "Unexpected %s" % type(exc).__name__
             failed = dict(record)
             failed.update({
                 "status": "staging_failed",
                 "release_status": "blocked_stage",
-                "delivery_error": str(exc),
+                "delivery_error": detail,
             })
             self.repository.update(failed)
-            self._event(record, failed, "staging_failed", actor, str(exc))
-            raise TransitionError("ES staging failed: %s" % exc) from exc
+            self._event(record, failed, "staging_failed", actor, detail)
+            raise TransitionError("ES staging failed: %s" % detail) from exc
         staged = dict(record)
         staged.update(binding)
         staged.update({
@@ -137,12 +141,21 @@ class DetectionWorkflow:
             "staged_at": self.now(),
             "delivery_error": "",
         })
-        self.repository.update(staged)
+        self._persist_after_native_write(staged, "staged ES version %s" % binding.get("es_version", ""))
         self._event(
             record, staged, "staging_recovered" if recover else "staged_inactive",
             actor, reason,
         )
         return staged
+
+    def _persist_after_native_write(self, record, resource):
+        """Never report an unknown ledger write as a completed native operation."""
+        try:
+            self.repository.update(record)
+        except Exception as exc:
+            raise PersistenceVerificationError(
+                "Request %s after the %s" % (record.get("_key", ""), resource), ("write_error",)
+            ) from exc
 
     def submit(self, actor, payload):
         actor = str(actor or "").strip()
@@ -385,7 +398,8 @@ class DetectionWorkflow:
             raise TransitionError("ES staging verification is unavailable: %s" % exc) from exc
 
         claim = self._claim_transition(
-            current, action, actor, nonce_key, expected_candidate_hash, approved_gate
+            current, action, actor, nonce_key, expected_candidate_hash, approved_gate,
+            comment=comment,
         )
         if claim is None:
             raise TransitionError("Request was already claimed by another transition.")
@@ -410,7 +424,7 @@ class DetectionWorkflow:
         if action == "approve":
             version_claim = self._claim_transition(
                 current, action, actor, nonce_key, expected_candidate_hash,
-                approved_gate, self._es_claim_scope(current),
+                approved_gate, self._es_claim_scope(current), comment=comment,
             )
             if version_claim is None:
                 self._release_for_retry(
@@ -435,6 +449,15 @@ class DetectionWorkflow:
             except TransitionError as exc:
                 self._release_for_retry(current, (claim, version_claim), actor, str(exc))
                 raise
+            # Write the bound intent before the native side effect, so an
+            # interrupted activation can be recognised and observed afterwards.
+            try:
+                self._set_claim_phase(claim, "activating")
+            except Exception as exc:
+                raise TransitionError(
+                    "The decision could not be recorded before activation; "
+                    "no ES version was activated."
+                ) from exc
             try:
                 activation = self._require_delivery().activate(current, candidate)
             except ESPostActivationConflict as exc:
@@ -481,7 +504,9 @@ class DetectionWorkflow:
         if action == "approve":
             updated.update(activation)
             updated["activated_at"] = self.now()
-        self.repository.update(updated)
+            self._persist_after_native_write(updated, "activated ES version %s" % current.get("es_version", ""))
+        else:
+            self.repository.update(updated)
         phase = "activated" if action == "approve" else "rejected"
         self._set_claim_phase(claim, phase)
         if version_claim is not None:
@@ -582,10 +607,105 @@ class DetectionWorkflow:
         )
         return updated
 
+    def _reconcile_staging(self, current, actor):
+        """Complete or fail a staging intent whose native outcome was never stored."""
+        try:
+            candidate, checks = self._rebuild(current)
+            if not all(checks.values()):
+                raise TransitionError("Stored candidate is corrupt or incomplete.")
+        except TransitionError as exc:
+            failed = dict(current)
+            failed.update({
+                "status": "staging_failed",
+                "release_status": "blocked_stage",
+                "delivery_error": str(exc),
+            })
+            self.repository.update(failed)
+            self._event(current, failed, "staging_failed", actor, str(exc))
+            return failed
+        base_model = json.loads(current["base_model"]) if current.get("base_model") else None
+        try:
+            # recover=True adopts only an inactive native version that matches
+            # the reviewed candidate exactly, and stages nothing else twice.
+            return self._stage_record(
+                current, candidate, current.get("change_type"), base_model, actor,
+                "Interrupted ES staging observed and completed.", recover=True,
+            )
+        except TransitionError:
+            return self.repository.get(current["_key"])
+
+    def _attempt_version_claim(self, record, claim):
+        """The base-version claim of this attempt only; never another request's."""
+        version_claim = self._live_claim(record, self._es_claim_scope(record))
+        if (
+            version_claim is None
+            or version_claim.get("request_id") != record["_key"]
+            or str(version_claim.get("nonce_key") or "") != str(claim.get("nonce_key") or "")
+            or version_claim.get("phase") not in {"claimed", "activating"}
+        ):
+            return None
+        return version_claim
+
+    def _reconcile_decision_intent(self, current, claim, actor):
+        """Complete an approval whose ES activation outlived its ledger write.
+
+        An attempt that is not verifiably active cannot be told apart from one
+        still in flight, so this observes only: it writes nothing and releases
+        no claim unless ES is running the exact version the claim decided.
+        """
+        if (
+            str(claim.get("candidate_hash") or "") != str(current.get("candidate_hash") or "")
+            or not str(claim.get("actor") or "")
+            or str(claim.get("actor")).casefold() == str(current.get("proposer") or "").casefold()
+        ):
+            return current
+        try:
+            candidate, checks = self._rebuild(current)
+            if not all(checks.values()) or not self._require_delivery().verify_active(current, candidate):
+                return current
+        except (ESDeliveryError, TransitionError):
+            return current
+        version_claim = self._attempt_version_claim(current, claim)
+        updated = dict(current)
+        updated.update({
+            "status": "approved",
+            "release_status": "activated",
+            "decided_by": str(claim.get("actor") or ""),
+            "decided_at": self.now(),
+            "activated_at": self.now(),
+            "decision_comment": str(claim.get("comment") or ""),
+            "es_active_version": current["es_version"],
+            "es_activation_verified": True,
+            "delivery_error": "",
+        })
+        self.repository.update(updated)
+        self._set_claim_phase(claim, "activated")
+        if version_claim is not None:
+            self._set_claim_phase(version_claim, "activated")
+        self._event(
+            current, updated, "activation_reconciled", actor,
+            "Exact ES version verified active for the recorded decision.",
+        )
+        return updated
+
+    def _interrupted_decision_claim(self, current):
+        if current.get("release_status") != "staged_inactive":
+            return None
+        claim = self._live_claim(current)
+        if (
+            claim is None
+            or claim.get("action") != "approve"
+            or claim.get("phase") not in {"claimed", "activating"}
+        ):
+            return None
+        return claim
+
     def reconcile(self, request_id, actor):
         current = self.repository.get(request_id)
         if self._api_first(current) and current.get("release_status") == "active_content_unverified":
             return self._reconcile_active_content(current, actor)
+        if self._api_first(current) and current.get("status") == "staging":
+            return self._reconcile_staging(current, actor)
         if self._api_first(current) and current.get("release_status") == "activation_unverified":
             try:
                 candidate, checks = self._rebuild(current)
@@ -634,6 +754,10 @@ class DetectionWorkflow:
             self.repository.update(updated)
             self._event(current, updated, "activation_reconciled", actor, "Exact ES version verified active.")
             return updated
+        if self._api_first(current) and current.get("status") == "pending":
+            interrupted = self._interrupted_decision_claim(current)
+            if interrupted is not None:
+                return self._reconcile_decision_intent(current, interrupted, actor)
         if current.get("status") != "pending":
             return current
         try:
@@ -657,9 +781,28 @@ class DetectionWorkflow:
             "blocked_es_drift" if self._api_first(current) else "blocked_tampered",
         )
 
-    def _claim_transition(self, record, action, actor, nonce_key="", candidate_hash="", gate_fingerprint="", content_base_hash=""):
+    @staticmethod
+    def _claim_generation_key(record, generation, content_base_hash=""):
+        subject = (
+            CONTENT_APP_ID + "\0" + content_base_hash if content_base_hash else record["_key"]
+        )
+        scope = subject if not generation else "%s\0retry\0%d" % (subject, generation)
+        return claim_key("content", scope) if content_base_hash else transition_claim_key(scope)
+
+    def _live_claim(self, record, content_base_hash=""):
+        """Return the newest claim generation, which alone can still be active."""
+        live = None
+        for generation in range(MAX_CLAIM_GENERATIONS):
+            existing = self.repository.get_claim_optional(
+                self._claim_generation_key(record, generation, content_base_hash)
+            )
+            if existing is None:
+                return live
+            live = existing
+        return live
+
+    def _claim_transition(self, record, action, actor, nonce_key="", candidate_hash="", gate_fingerprint="", content_base_hash="", comment=""):
         content = bool(content_base_hash)
-        subject = CONTENT_APP_ID + "\0" + content_base_hash if content else record["_key"]
         # Random per attempt: repository read-back recovery only belongs to
         # this create, never to another HTTP invocation with the same action.
         # ES lock scopes contain NUL separators for deterministic identity.
@@ -672,14 +815,11 @@ class DetectionWorkflow:
             # A superseded claim proved its transition never activated anything.
             # Its successor is a new create-once key, so exactly one caller still
             # wins each generation and no claim is ever deleted or reassigned.
-            scope = subject if not generation else "%s\0retry\0%d" % (subject, generation)
-            key = (
-                claim_key("content", scope) if content else transition_claim_key(scope)
-            )
+            key = self._claim_generation_key(record, generation, content_base_hash)
             claim = {"_key": key, "owner_id": uuid.uuid4().hex,
                      "claim_kind": "content_release" if content else "request_transition",
                      "request_id": record["_key"], "nonce_key": nonce_key, "action": action,
-                     "actor": actor, "candidate_hash": candidate_hash,
+                     "actor": actor, "candidate_hash": candidate_hash, "comment": comment,
                      "content_base_hash": stored_base_hash, "gate_fingerprint": gate_fingerprint,
                      "generation": generation,
                      "claimed_at": self.now(), "phase": "claimed", "updated_at": self.now()}
