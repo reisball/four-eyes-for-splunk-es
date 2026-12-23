@@ -16,7 +16,13 @@ for name in ("splunk", "splunk.rest"):
 sys.modules["splunk"].rest = sys.modules["splunk.rest"]
 
 from four_eyes_dac import CONTENT_APP_ID, build_candidate, stanza_name
-from four_eyes_es_delivery import ESDeliveryConflict, ESDeliveryUnavailable, SplunkESVersionDelivery, managed_hash
+from four_eyes_es_delivery import (
+    ESDeliveryConflict,
+    ESDeliveryUnavailable,
+    SplunkESVersionDelivery,
+    managed_hash,
+    parse_savedsearch_fields,
+)
 from test_dac import model
 
 
@@ -331,3 +337,72 @@ class EmptyFindingEntityReadbackTests(unittest.TestCase):
             self.assertNotEqual(managed_hash({key:[changed]},expected),managed_hash(expected,expected))
         real={key:'[{"risk_object_field":"user","risk_object_type":"user","risk_score":0}]'}
         self.assertNotEqual(managed_hash({key:[sentinel]},real),managed_hash(real,real))
+
+
+MULTILINE_SEARCHES = (
+    'index=main sourcetype="linux:audit" user!="svc account"',
+    'index=main\n| stats count by user, dest',
+    'index=main\n| stats count by user, dest\n| where count > 0',
+    '\n'.join([
+        'index=main sourcetype="linux:audit"',
+        '| rex field=_raw "(?<command>.+)"',
+        '    | eval label="multi word \\"quoted\\" value"',
+        '        | stats count by user, dest, label',
+        '| where count > 1 AND label!="ignored"',
+        '| eval note="trailing spaces kept   "',
+        '| eval empty_line_follows=1',
+        '',
+        '| fields user dest count label',
+        '| sort - count',
+    ]),
+)
+MULTILINE_DESCRIPTION = 'Detects credential access.\nSecond line with "quotes".\n    Indented third line.'
+
+
+class MultilineSPLPayloadTests(unittest.TestCase):
+    """SPL must survive serialization and native payload construction unchanged."""
+
+    def test_parsed_fields_equal_the_reviewed_values_for_one_to_many_lines(self):
+        for search in MULTILINE_SEARCHES:
+            value = dict(model(), search=search, description=MULTILINE_DESCRIPTION)
+            fields = parse_savedsearch_fields(value)
+            self.assertEqual(fields["search"], search)
+            self.assertEqual(fields["description"], MULTILINE_DESCRIPTION)
+            self.assertEqual(fields["action.notable.param.rule_description"], MULTILINE_DESCRIPTION)
+            for key, parsed in fields.items():
+                for line in parsed.split("\n"):
+                    self.assertFalse(line.endswith("\\"), (key, line))
+
+    def test_unicode_line_separators_stay_inside_one_conf_field(self):
+        value = dict(model(), description="alpha\u2028disabled = 0\u0085beta")
+        fields = parse_savedsearch_fields(value)
+        self.assertEqual(fields["description"], value["description"])
+        self.assertEqual(fields["disabled"], "1")
+
+    def test_approved_es_payload_search_equals_the_reviewed_model_search(self):
+        for search in MULTILINE_SEARCHES:
+            fake = FakeES()
+            delivery = SplunkESVersionDelivery("system", requester=fake)
+            base = dict(
+                model(), version=1, modification_date="2026-09-02",
+                search=search, description=MULTILINE_DESCRIPTION,
+            )
+            initial = build_candidate(base)
+            first = delivery.stage(initial, "create")
+            record = {"app_name": CONTENT_APP_ID, "base_model": json.dumps(base), **first}
+            delivery.activate(record, initial)
+            active = fake.versions[fake.active_version]
+            self.assertEqual(active["search"], search)
+            self.assertEqual(active["description"], MULTILINE_DESCRIPTION)
+            self.assertTrue(delivery.verify_active(record, initial))
+
+            updated = dict(base, version=2, modification_date="2026-09-06", search=search + '\n| head 10')
+            candidate = build_candidate(updated, base)
+            second = delivery.stage(candidate, "update", base)
+            second_record = {"app_name": CONTENT_APP_ID, "base_model": json.dumps(base), **second}
+            delivery.activate(second_record, candidate)
+            approved = fake.versions[fake.active_version]
+            self.assertEqual(fake.active_version, second["es_version"])
+            self.assertEqual(approved["search"], updated["search"])
+            self.assertEqual(fake.posts[-1]["search"], updated["search"])
+            self.assertTrue(delivery.verify_active(second_record, candidate))

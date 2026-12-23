@@ -9,7 +9,7 @@ try:
 except ImportError:  # Allows pure unit tests outside Splunk.
     splunk_rest = None
 
-from four_eyes_dac import CONTENT_APP_ID, canonical_json, serialize_savedsearch, stanza_name
+from four_eyes_dac import CONTENT_APP_ID, _conf_value, canonical_json, serialize_savedsearch, stanza_name
 
 
 EDITOR_BASE = "/servicesNS/nobody/SA-Detections/detection_editor"
@@ -101,22 +101,42 @@ def _normalized(value):
 
 
 def parse_savedsearch_fields(model):
-    """Parse Four Eyes's own deterministic one-stanza serializer."""
-    lines = serialize_savedsearch(model).splitlines()
+    """Invert Four Eyes's own deterministic one-stanza serializer."""
+    conf = serialize_savedsearch(model)
+    # str.splitlines() would also break on U+0085, U+2028 and U+2029, which a
+    # reviewed value may legitimately contain; the serializer only emits "\n".
+    lines = conf[:-1].split("\n")
     if not lines or lines[0] != "[%s]" % stanza_name(model):
         raise ESDeliveryConflict("Four Eyes generated an unexpected saved-search stanza.")
     fields = {}
     current = ""
+    continued = False
     for line in lines[1:]:
-        if line.startswith("    "):
-            if not current:
+        if continued:
+            # Continuations carry the serializer's own four-space indent; the
+            # rest of the line is value content, including further indentation.
+            if not line.startswith("    "):
                 raise ESDeliveryConflict("Four Eyes generated an orphan CONF continuation.")
-            fields[current] += "\n" + line.strip()
-            continue
-        if " = " not in line:
+            value, append = line[4:], True
+        elif " = " in line:
+            current, value = line.split(" = ", 1)
+            append = False
+        else:
             raise ESDeliveryConflict("Four Eyes generated malformed saved-search CONF.")
-        current, value = line.split(" = ", 1)
-        fields[current] = value[:-2] if value.endswith(" \\") else value
+        continued = value.endswith(" \\")
+        if continued:
+            value = value[:-2]
+        fields[current] = fields[current] + "\n" + value if append else value
+    if continued:
+        raise ESDeliveryConflict("Four Eyes generated a dangling CONF continuation.")
+    # Fail closed unless the parsed fields reproduce the reviewed CONF exactly,
+    # so a conversion defect cannot stay invisible to the managed hashes.
+    rebuilt = "\n".join(
+        ["[%s]" % stanza_name(model)]
+        + ["%s = %s" % (key, _conf_value(value)) for key, value in fields.items()]
+    ) + "\n"
+    if rebuilt != conf:
+        raise ESDeliveryConflict("Four Eyes could not reproduce the reviewed saved-search CONF.")
     return fields
 
 
