@@ -31,6 +31,12 @@ class CreatorIntegrationTests(unittest.TestCase):
         draft.update(changes)
         return node('const d=m.draftFromRow(data);const a=m.buildDefinition(d,"alice"),b=m.buildDefinition(m.draftFromRow(data),"alice");console.log(JSON.stringify({a,b}));',draft)
 
+    def update(self, base, **changes):
+        # The shipped update path: importPayload -> draftFromRow -> buildDefinition.
+        return node('''const event=i.importPayload(JSON.stringify(data.base));
+            Object.assign(event,{bound_base_request_id:"four-eyes-base",base_candidate_hash:"a".repeat(64),base_eligible:"true",base_status:"active",reason:"review change"},data.changes);
+            console.log(JSON.stringify(m.buildDefinition(m.draftFromRow(event),"bob")));''',{'base':base,'changes':changes})
+
     def test_visible_create_defaults_build_valid_inactive_artifact_and_stable_uuid(self):
         result=self.create();self.assertEqual(result['a']['id'],result['b']['id'])
         candidate=build_candidate(result['a'])
@@ -130,6 +136,42 @@ class CreatorIntegrationTests(unittest.TestCase):
                 expected=validate_model(base);expected['version']+=1;expected['modification_date']=result['modification_date']
                 self.assertEqual(validate_model(result),expected)
                 build_candidate(result,base)
+
+    def optional_entity_base(self, **changes):
+        base=dict(model('TTP'),finding={'title':'Synthetic finding','entity':None},intermediate_findings=model('Anomaly')['intermediate_findings'])
+        base.update(changes)
+        return validate_model(base)
+
+    def test_update_keeps_a_null_finding_entity_beside_intermediate_entities(self):
+        base=self.optional_entity_base()
+        result=self.update(base)
+        self.assertEqual(result['finding'],{'title':'Synthetic finding','entity':None})
+        self.assertEqual(result['intermediate_findings'],base['intermediate_findings'])
+        self.assertIsNone(validate_model(result)['finding']['entity'])
+        build_candidate(result,base)
+
+    def test_update_keeps_a_dedicated_finding_entity_independent_of_the_first_intermediate(self):
+        base=validate_model(dict(model('TTP'),intermediate_findings=model('Anomaly')['intermediate_findings']))
+        self.assertNotEqual(base['finding']['entity']['score'],base['intermediate_findings']['entities'][0]['score'])
+        self.assertEqual(self.update(base)['finding'],base['finding'])
+
+    def test_update_preserves_single_custom_and_empty_base_product_lists(self):
+        for products in (['Splunk Enterprise Security'],['Splunk Enterprise Security','Contoso Detection Platform'],[]):
+            with self.subTest(product=products):
+                base=self.optional_entity_base(product=products)
+                result=self.update(base)
+                self.assertEqual(result['product'],products)
+                self.assertEqual(validate_model(result)['product'],products)
+                build_candidate(result,base)
+
+    def test_create_keeps_the_default_product_list(self):
+        self.assertEqual(self.create()['a']['product'],['Splunk Enterprise','Splunk Enterprise Security','Splunk Cloud'])
+
+    def test_spl_only_update_changes_nothing_but_version_author_and_date(self):
+        base=self.optional_entity_base(product=['Splunk Enterprise Security'])
+        result=self.update(base,search='index=main | stats count by user, dest, src')
+        self.assertEqual({change['path'] for change in build_candidate(result,base)['semantic_diff']},
+                         {'/search','/version','/author','/modification_date'})
 
     def test_nonempty_partial_entity_and_threat_rows_are_errors(self):
         for changes in [dict(threat_rows='[{"key":"src_ip","value":""}]'),dict(output='intermediate_findings',entity_rows='[{"entity":"user","score":"","type":"user"}]')]:

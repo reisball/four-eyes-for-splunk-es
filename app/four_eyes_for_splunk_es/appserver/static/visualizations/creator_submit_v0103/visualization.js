@@ -268,7 +268,7 @@ function createActionTransport(getApi) {
         var model={name:name,id:id,version:base ? Number(base.version)+1 : 1,
             creation_date:base ? base.creation_date : today,modification_date:today,author:clean(actor),
             status:clean(draft.model_status) || (base && base.status) || "production",description:clean(draft.description),search:search,
-            security_domain:clean(draft.security_domain).toLowerCase(),product:["Splunk Enterprise","Splunk Enterprise Security","Splunk Cloud"],type:type,
+            security_domain:clean(draft.security_domain).toLowerCase(),product:base && Array.isArray(base.product) ? base.product.slice() : ["Splunk Enterprise","Splunk Enterprise Security","Splunk Cloud"],type:type,
             mitre_attack_id:clean(draft.mitre_ids).split(/[\s,;]+/).filter(Boolean).map(function(x){if(!/^T[1-9]\d{3}(?:\.\d{3})?$/.test(x.toUpperCase())) throw new Error("Invalid MITRE technique ID: "+x);return x.toUpperCase();}),
             schedule:null,custom_schedule:{cron_schedule:clean(draft.cron),schedule_window:clean(draft.schedule_window),earliest_time:clean(draft.earliest),latest_time:clean(draft.latest)},
             finding:null,intermediate_findings:null,threat_objects:[]};
@@ -283,7 +283,8 @@ function createActionTransport(getApi) {
             return {field:r.entity,type:r.type,score:Number(r.score)};
         }
         if(output==="findings"||output==="both") {
-            var primary=rows[0]||{};
+            // Entities become intermediate findings here, a setting separate from the optional finding entity.
+            var primary=output==="both" ? {} : (rows[0]||{});
             var findingField=clean(draft.finding_entity)||primary.entity;
             model.finding={title:clean(draft.finding_name),entity:findingField ? entity({entity:findingField,type:clean(draft.finding_entity_type)||primary.type,score:clean(draft.finding_score)||primary.score||"0"}) : null};
             if (!findingField && clean(draft.finding_score)) throw new Error("A finding score requires an entity field (step 3).");
