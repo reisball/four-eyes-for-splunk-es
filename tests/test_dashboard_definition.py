@@ -147,9 +147,10 @@ class DashboardDefinitionTests(unittest.TestCase):
  def test_queue_exposes_explicit_selection(self):
   d=self.definitions["approval_queue"];q=d["dataSources"]["ds_queue"]["options"]["query"]
   self.assertIn("table Selection request_id",q);self.assertIn("▶ Open",q)
-  for label in ("Creating ES version","Inactive and ready for review","Verifying activation","Activation blocked","Legacy pending","Legacy ready"):
+  for label in ("Creating ES version","Inactive and ready for review","Verifying activation","Active content unverified","Activation blocked","Legacy pending","Legacy ready"):
    self.assertIn(label,q)
   self.assertIn('release_status="activation_unverified"',q)
+  self.assertIn('release_status="active_content_unverified"',q)
   self.assertIn('release_status="blocked_gate"',q)
   self.assertEqual(d["visualizations"]["viz_queue"]["eventHandlers"][0]["options"]["tokens"][0],{"key":"row.request_id.value","token":"tok_request_id"})
  def test_creator_tabs_native_inputs_and_narrow_components(self):

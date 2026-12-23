@@ -17,7 +17,12 @@ from four_eyes_dac import (
     validate_model,
 )
 from four_eyes_logic import TransitionError, validate_decision
-from four_eyes_es_delivery import ESDeliveryConflict, ESDeliveryUnavailable
+from four_eyes_es_delivery import (
+    ESDeliveryConflict,
+    ESDeliveryError,
+    ESDeliveryUnavailable,
+    ESPostActivationConflict,
+)
 
 
 OPEN_STATUSES = {"pending"}
@@ -273,7 +278,9 @@ class DetectionWorkflow:
             try:
                 if record.get("status") in {"staging", "staging_failed"}:
                     es_staged_current = False
-                elif record.get("status") == "approved" and record.get("release_status") == "activated":
+                elif record.get("release_status") == "active_content_unverified" or (
+                    record.get("status") == "approved" and record.get("release_status") == "activated"
+                ):
                     es_staged_current = self._require_delivery().verify_active(record, candidate)
                 else:
                     self._require_delivery().verify_staged(record, candidate)
@@ -301,6 +308,28 @@ class DetectionWorkflow:
         self._set_claim_phase(claim, "stale")
         self._event(current, updated, "stale", actor, reason)
         return updated
+
+    def _mark_active_content_unverified(self, current, actor, comment, reason, claims, event_actor=None):
+        """Record that ES may be running content nobody approved.
+
+        The request is terminal for decisions, but it must never be presented as
+        an inactive refusal: only an operator can investigate the running content.
+        """
+        incident = dict(current)
+        incident.update({
+            "status": "stale",
+            "release_status": "active_content_unverified",
+            "activation_requested_by": actor,
+            "activation_requested_at": self.now(),
+            "decision_comment": comment,
+            "delivery_error": reason,
+        })
+        self.repository.update(incident)
+        for claim in claims:
+            if claim is not None:
+                self._set_claim_phase(claim, "active_content_unverified")
+        self._event(current, incident, "active_content_unverified", event_actor or actor, reason)
+        return incident
 
     def _verify_api_candidate(self, current):
         candidate, checks = self._rebuild(current)
@@ -387,6 +416,14 @@ class DetectionWorkflow:
                 raise
             try:
                 activation = self._require_delivery().activate(current, candidate)
+            except ESPostActivationConflict as exc:
+                self._mark_active_content_unverified(
+                    current, actor, comment, str(exc), (claim, version_claim),
+                )
+                raise TransitionError(
+                    "ES accepted activation but the running content could not be verified "
+                    "against the approved candidate; operator investigation is required."
+                ) from exc
             except ESDeliveryConflict as exc:
                 self._mark_stale(current, actor, str(exc), claim, "blocked_es_drift")
                 self._set_claim_phase(version_claim, "stale")
@@ -489,8 +526,44 @@ class DetectionWorkflow:
         self._event(current, updated, phase, actor, comment)
         return updated
 
+    def _reconcile_active_content(self, current, actor):
+        """Observe content ES is already running; never activate or roll it back."""
+        try:
+            candidate, checks = self._rebuild(current)
+            if not all(checks.values()):
+                raise ESDeliveryConflict("The stored candidate artifact changed.")
+            verified = self._require_delivery().verify_active(current, candidate)
+        except (ESDeliveryError, TransitionError) as exc:
+            self._event(current, current, "active_content_unverified", actor, str(exc))
+            return current
+        if not verified:
+            self._event(
+                current, current, "active_content_unverified", actor,
+                "ES is still running content that differs from the approved candidate.",
+            )
+            return current
+        updated = dict(current)
+        updated.update({
+            "status": "approved",
+            "release_status": "activated",
+            "decided_by": current.get("activation_requested_by", ""),
+            "decided_at": self.now(),
+            "activated_at": self.now(),
+            "es_active_version": current["es_version"],
+            "es_activation_verified": True,
+            "delivery_error": "",
+        })
+        self.repository.update(updated)
+        self._event(
+            current, updated, "activation_reconciled", actor,
+            "Exact approved ES content verified active.",
+        )
+        return updated
+
     def reconcile(self, request_id, actor):
         current = self.repository.get(request_id)
+        if self._api_first(current) and current.get("release_status") == "active_content_unverified":
+            return self._reconcile_active_content(current, actor)
         if self._api_first(current) and current.get("release_status") == "activation_unverified":
             try:
                 candidate, checks = self._rebuild(current)
@@ -505,6 +578,11 @@ class DetectionWorkflow:
                     self._require_delivery().verify_staged(current, candidate)
                     self._require_gate("activate")
                     activation = self._require_delivery().activate(current, candidate)
+            except ESPostActivationConflict as exc:
+                return self._mark_active_content_unverified(
+                    current, current.get("activation_requested_by", ""),
+                    current.get("decision_comment", ""), str(exc), (), event_actor=actor,
+                )
             except ESDeliveryUnavailable:
                 return current
             except (ESDeliveryConflict, TransitionError) as exc:

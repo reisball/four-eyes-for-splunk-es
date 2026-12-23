@@ -14,6 +14,7 @@
     {"status":"approved","release_status":"ready","es_version":"","expected_status":"Legacy ready","expected_es":"Legacy artifact"},
     {"status":"staging_failed","release_status":"blocked_stage","es_version":"","expected_status":"Staging failed","expected_es":"Legacy artifact"},
     {"status":"stale","release_status":"blocked_es_drift","es_version":"5.0","expected_status":"Stale","expected_es":"v5.0 · Status unknown"},
+    {"status":"stale","release_status":"active_content_unverified","es_version":"6.0","expected_status":"Active content unverified","expected_es":"v6.0 · Active · content unverified","note":"ES is running this version; its content could not be verified against the approved candidate."},
     {"status":null,"release_status":null,"es_version":null,"expected_status":"Unknown","expected_es":"Legacy artifact"}
   ]
 }

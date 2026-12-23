@@ -243,6 +243,11 @@ class FourEyesRestHandler(PersistentServerConnectionApplication):
         if current.get("status") != "pending" or not decision_ready:
             if current.get("release_status") == "activation_unverified":
                 review["decision_error"] = "Activation outcome unknown; operator reconciliation is required."
+            elif current.get("release_status") == "active_content_unverified":
+                review["decision_error"] = (
+                    "ES is running content that could not be verified against the approved "
+                    "candidate; operator investigation is required."
+                )
             return self._no_decision(actor, review, gate_state)
         if actor.casefold() == str(current.get("proposer", "")).casefold():
             return self._no_decision(actor, review, gate_state)

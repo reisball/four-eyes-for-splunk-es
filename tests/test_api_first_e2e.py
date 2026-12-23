@@ -11,6 +11,7 @@ for name in ("splunk", "splunk.rest"):
     sys.modules.setdefault(name, types.ModuleType(name))
 sys.modules["splunk"].rest = sys.modules["splunk.rest"]
 
+from four_eyes_logic import TransitionError
 from four_eyes_es_delivery import SplunkESVersionDelivery
 from four_eyes_workflow import DetectionWorkflow
 from test_dac import model
@@ -96,6 +97,102 @@ class APIFirstEndToEndTests(unittest.TestCase):
         self.assertEqual((final["release_status"], es.active_version), ("activated", "1.3"))
         self.assertEqual(es._saved()["search"], "index=approved")
         self.assertEqual(workflow._ready_content_models(), [final_model])
+
+
+class ContentChangingES(FakeES):
+    """Change managed content inside the real activation POST, as a native edit would."""
+
+    def __init__(self):
+        super().__init__()
+        self.reviewed = {}
+
+    def __call__(self, path, method="GET", getargs=None, payload=None):
+        result = super().__call__(path, method=method, getargs=getargs, payload=payload)
+        if "/detection/activation/" in path and method == "POST":
+            version = self.active_version
+            self.reviewed.setdefault(version, copy.deepcopy(self.versions[version]))
+            self.versions[version]["search"] = "index=changed_outside_four_eyes"
+        return result
+
+    def restore(self, version):
+        self.versions[version] = copy.deepcopy(self.reviewed[version])
+
+
+class PostActivationContentTests(unittest.TestCase):
+    """Content altered after the native activation POST is an active incident."""
+
+    def setUp(self):
+        self.es = ContentChangingES()
+        self.repository = FakeRepository()
+        self.workflow = DetectionWorkflow(
+            self.repository,
+            now=lambda: "2026-09-07T19:00:00Z",
+            mutation_guard=allow_release,
+            delivery=SplunkESVersionDelivery("system", requester=self.es),
+        )
+        self.record = self.workflow.submit("alice", {
+            "change_type": "create", "reason": "new", "model": dict(model(), version=1),
+        })[0]
+
+    def approve(self):
+        with self.assertRaises(TransitionError) as raised:
+            self.workflow.decide(
+                self.record, "approve", "bob", "reviewed", self.record["candidate_hash"],
+                nonce_key="activate", gate_fingerprint="local-contract-fingerprint",
+            )
+        return raised.exception
+
+    def test_mismatch_after_activation_is_not_reported_as_a_pre_activation_refusal(self):
+        error = self.approve()
+        self.assertIn("could not be verified", str(error))
+        self.assertNotIn("before activation", str(error))
+        stored = self.repository.records[self.record["_key"]]
+        self.assertEqual(
+            (stored["status"], stored["release_status"]), ("stale", "active_content_unverified")
+        )
+        self.assertEqual(stored["es_version"], "1.1")
+        self.assertEqual(self.es.active_version, "1.1")
+        self.assertEqual(stored["activation_requested_by"], "bob")
+        self.assertEqual(stored["decision_comment"], "reviewed")
+        self.assertIn("activated ES content differs", stored["delivery_error"])
+        self.assertEqual(stored.get("es_activation_verified", False), False)
+        self.assertEqual(self.repository.events[-1]["event_type"], "active_content_unverified")
+        self.assertNotIn("activated", [event["event_type"] for event in self.repository.events])
+        for claim in self.repository.claims.values():
+            self.assertEqual(claim["phase"], "active_content_unverified")
+
+    def test_reconciliation_observes_without_activating_or_rolling_back(self):
+        self.approve()
+        reconciled = self.workflow.reconcile(self.record["_key"], "operator")
+        self.assertEqual(
+            (reconciled["status"], reconciled["release_status"]),
+            ("stale", "active_content_unverified"),
+        )
+        self.assertEqual(self.es.versions["1.1"]["search"], "index=changed_outside_four_eyes")
+        self.assertEqual(self.es.active_version, "1.1")
+        self.assertEqual(self.repository.events[-1]["event_type"], "active_content_unverified")
+        self.assertEqual(self.repository.events[-1]["actor"], "operator")
+
+    def test_recovery_requires_the_exact_approved_content_and_keeps_attribution(self):
+        self.approve()
+        self.es.restore("1.1")
+        recovered = self.workflow.reconcile(self.record["_key"], "operator")
+        self.assertEqual((recovered["status"], recovered["release_status"]), ("approved", "activated"))
+        self.assertEqual(recovered["decided_by"], "bob")
+        self.assertEqual(recovered["decision_comment"], "reviewed")
+        self.assertEqual(recovered["es_active_version"], "1.1")
+        self.assertTrue(recovered["es_activation_verified"])
+        self.assertEqual(self.repository.events[-1]["event_type"], "activation_reconciled")
+
+    def test_an_incident_request_can_never_be_decided_again(self):
+        self.approve()
+        stored = self.repository.records[self.record["_key"]]
+        with self.assertRaisesRegex(TransitionError, "no longer pending"):
+            self.workflow.decide(
+                stored, "approve", "carol", "second try", stored["candidate_hash"],
+                nonce_key="second", gate_fingerprint="local-contract-fingerprint",
+            )
+        self.assertFalse(self.workflow.review(stored)["candidate_current"])
 
 
 if __name__ == "__main__":
