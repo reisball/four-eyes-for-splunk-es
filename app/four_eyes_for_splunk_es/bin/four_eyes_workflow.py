@@ -446,8 +446,9 @@ class DetectionWorkflow:
                     "against the approved candidate; operator investigation is required."
                 ) from exc
             except ESDeliveryConflict as exc:
+                # Raised by the verification inside activate(), before its POST.
                 self._mark_stale(current, actor, str(exc), claim, "blocked_es_drift")
-                self._set_claim_phase(version_claim, "stale")
+                self._set_claim_phase(version_claim, SUPERSEDED_PHASE)
                 raise TransitionError("The reviewed ES version changed before activation.") from exc
             except ESDeliveryUnavailable as exc:
                 blocked = dict(current)

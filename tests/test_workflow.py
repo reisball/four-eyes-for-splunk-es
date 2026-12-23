@@ -435,6 +435,18 @@ class APIFirstWorkflowTests(unittest.TestCase):
         self.assertEqual(retried["release_status"], "activated")
         self.assertEqual(retried["decided_by"], "carol")
 
+    def test_drift_inside_activation_also_frees_the_unchanged_base(self):
+        record = self.submit("update")
+        self.delivery.conflict_on = 4
+        with self.assertRaisesRegex(TransitionError, "changed before activation"):
+            self.workflow.decide(
+                record, "approve", "bob", "reviewed", record["candidate_hash"],
+                nonce_key="drift-activate", gate_fingerprint="local-contract-fingerprint",
+            )
+        self.assertEqual(self.delivery.activation_calls, 0)
+        phases = {claim["claim_kind"]: claim["phase"] for claim in self.repo.claims.values()}
+        self.assertEqual(phases, {"request_transition": "stale", "content_release": "superseded"})
+
     def test_drift_stales_the_candidate_but_frees_the_unchanged_base(self):
         record = self.submit("update")
         self.delivery.conflict_on = 3
