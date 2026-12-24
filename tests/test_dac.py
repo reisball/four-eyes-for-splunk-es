@@ -16,6 +16,7 @@ from four_eyes_dac import (
     DacValidationError,
     build_candidate,
     canonical_json,
+    content_models_hash,
     serialize_savedsearch,
     validate_model,
 )
@@ -140,7 +141,7 @@ search = index=main \\
             app_conf = archive.extractfile(root + "default/app.conf").read().decode()
             metadata = archive.extractfile(root + "metadata/default.meta").read().decode()
             nav = archive.extractfile(root + "default/data/ui/nav/default.xml").read()
-        self.assertEqual(manifest["schema"], "four-eyes-content-app-manifest-v1")
+        self.assertEqual(manifest["schema"], "four-eyes-content-app-manifest-v2")
         self.assertEqual(CONTENT_APP_ID, "DA-four_eyes_for_splunk_es")
         self.assertEqual(manifest["content_app_id"], CONTENT_APP_ID)
         self.assertEqual(manifest["content_app_version"], "0.10.3")
@@ -173,13 +174,45 @@ search = index=main \\
         })
         candidate = build_candidate(new, content_base_models=[existing])
         self.assertEqual([item["id"] for item in candidate["content_models"]], sorted([existing["id"], new["id"]]))
-        self.assertEqual(candidate["conf"].count("disabled = 1"), 2)
-        self.assertIn("[Four Eyes - Credential Access - Rule]", candidate["conf"])
+        # The artifact carries the reviewed detection; the unchanged content app
+        # stays bound by the commitment hashes rather than copied beside it.
+        self.assertEqual(candidate["conf"].count("disabled = 1"), 1)
+        self.assertNotIn("[Four Eyes - Credential Access - Rule]", candidate["conf"])
         self.assertIn("[Four Eyes - Account Anomaly - Rule]", candidate["conf"])
+        self.assertEqual(
+            candidate["content_base_hash"], content_models_hash([existing]),
+        )
+        self.assertEqual(
+            candidate["content_hash"], content_models_hash([existing, new]),
+        )
+        self.assertEqual(
+            [item["detection_id"] for item in candidate["manifest"]["content_inventory"]],
+            [new["id"]],
+        )
         with tarfile.open(fileobj=io.BytesIO(candidate["artifact"]), mode="r:gz") as archive:
             names = archive.getnames()
-        self.assertIn(CONTENT_APP_ID + "/detections/" + existing["id"] + ".json", names)
+        self.assertNotIn(CONTENT_APP_ID + "/detections/" + existing["id"] + ".json", names)
         self.assertIn(CONTENT_APP_ID + "/detections/" + new["id"] + ".json", names)
+
+    def test_a_rebuilt_candidate_binds_the_recorded_content_app_commitment(self):
+        existing = model()
+        new = dict(model("Anomaly"), id="aaaaaaaa-1234-4234-8234-123456789abc", name="Account Anomaly", version=1)
+        submitted = build_candidate(new, content_base_models=[existing])
+        commitment = {
+            "content_base_sha256": submitted["content_base_hash"],
+            "content_models_sha256": submitted["content_hash"],
+        }
+        rebuilt = build_candidate(copy.deepcopy(new), commitment=commitment)
+        self.assertEqual(rebuilt["artifact_sha256"], submitted["artifact_sha256"])
+        for altered in ({**commitment, "content_base_sha256": "0" * 64},
+                        {**commitment, "content_models_sha256": "0" * 64}):
+            self.assertNotEqual(
+                build_candidate(copy.deepcopy(new), commitment=altered)["artifact_sha256"],
+                submitted["artifact_sha256"],
+            )
+        for invalid in ({"content_base_sha256": "0" * 64}, {**commitment, "content_base_sha256": "nope"}):
+            with self.assertRaises(DacValidationError):
+                build_candidate(copy.deepcopy(new), commitment=invalid)
 
     def test_shared_content_app_rejects_create_update_and_stanza_conflicts(self):
         existing = model()

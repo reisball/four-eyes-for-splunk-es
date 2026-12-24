@@ -28,7 +28,8 @@ STATUS = {"production", "experimental", "deprecated"}
 CONTENT_APP_ID = "DA-four_eyes_for_splunk_es"
 CONTENT_APP_LABEL = "Four Eyes Detections"
 CONTENT_APP_VERSION = "0.10.3"
-CONTENT_MANIFEST_SCHEMA = "four-eyes-content-app-manifest-v1"
+CONTENT_MANIFEST_SCHEMA = "four-eyes-content-app-manifest-v2"
+DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 FIELD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$")
@@ -416,38 +417,67 @@ def _artifact(files):
     return output.getvalue()
 
 
-def build_candidate(model, base_model=None, content_base_models=None):
+def content_commitment(content_base, content_models):
+    """Bind a complete approved content app by hash instead of by copy."""
+    return {
+        "content_base_sha256": content_models_hash(content_base),
+        "content_models_sha256": content_models_hash(content_models),
+    }
+
+
+def _commitment(supplied, content_base, content_models):
+    if supplied is None:
+        return content_commitment(content_base, content_models)
+    if not isinstance(supplied, dict) or set(supplied) != {
+        "content_base_sha256", "content_models_sha256",
+    }:
+        raise DacValidationError("The content-app commitment has an invalid field set.")
+    for name in sorted(supplied):
+        if not isinstance(supplied[name], str) or not DIGEST_RE.fullmatch(supplied[name]):
+            raise DacValidationError("%s must be a SHA-256 digest." % name)
+    return dict(supplied)
+
+
+def build_candidate(model, base_model=None, content_base_models=None, commitment=None):
+    """Serialize the reviewed detection and bind the approved content app by hash.
+
+    The artifact carries only the detection under review.  The complete approved
+    content app, before and after this change, stays bound through the manifest
+    commitment, so an unchanged detection is never copied into another request's
+    artifact.  Pass ``commitment`` to rebuild an artifact from a stored record,
+    whose own hashes are the only surviving copy of that content-app state.
+    """
     model, base, content_base, content_models = merge_content_models(
         model, base_model, content_base_models
     )
+    commitment = _commitment(commitment, content_base, content_models)
+    reviewed = [model]
     model_bytes = (canonical_json(model) + "\n").encode("utf-8")
-    conf_bytes = serialize_content_app(content_models).encode("utf-8")
+    conf_bytes = serialize_content_app(reviewed).encode("utf-8")
     diff = semantic_diff(base, model)
-    content_bytes = (canonical_json(content_models) + "\n").encode("utf-8")
-    content_base_bytes = (canonical_json(content_base) + "\n").encode("utf-8")
-    detection_files = ["detections/%s.json" % item["id"] for item in content_models]
     files = sorted([
         "default/app.conf", "default/data/ui/nav/default.xml",
         "default/savedsearches.conf", "manifest.json", "metadata/default.meta",
-    ] + detection_files)
+        "detections/%s.json" % model["id"],
+    ])
     manifest = {
         "schema": CONTENT_MANIFEST_SCHEMA, "contract_profile": CONTRACT_PROFILE,
         "content_app_id": CONTENT_APP_ID, "content_app_version": CONTENT_APP_VERSION,
-        "artifact_effect": "complete-content-app-snapshot",
+        "artifact_effect": "reviewed-detection-snapshot-with-content-app-commitment",
         "app_enabled": True, "detections_disabled": True,
         "detection_id": model["id"], "detection_version": model["version"],
         "stanza": stanza_name(model), "model_sha256": sha256_bytes(model_bytes),
         "savedsearches_sha256": sha256_bytes(conf_bytes),
         "base_model_sha256": sha256_bytes((canonical_json(base) + "\n").encode("utf-8")) if base else "",
-        "content_base_sha256": sha256_bytes(content_base_bytes),
-        "content_models_sha256": sha256_bytes(content_bytes),
+        "content_base_sha256": commitment["content_base_sha256"],
+        "content_models_sha256": commitment["content_models_sha256"],
         "content_inventory": [
             {
                 "detection_id": item["id"], "version": item["version"],
                 "stanza": stanza_name(item),
                 "model_sha256": sha256_bytes((canonical_json(item) + "\n").encode("utf-8")),
             }
-            for item in content_models
+            for item in reviewed
         ],
         "semantic_diff": diff,
         "files": files,
@@ -485,7 +515,7 @@ def build_candidate(model, base_model=None, content_base_models=None):
         root + "manifest.json": manifest_bytes,
         root + "metadata/default.meta": metadata,
     }
-    for item in content_models:
+    for item in reviewed:
         artifact_files[root + "detections/%s.json" % item["id"]] = (
             canonical_json(item) + "\n"
         ).encode("utf-8")

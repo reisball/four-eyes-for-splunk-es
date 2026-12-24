@@ -29,6 +29,8 @@ REQUIRED_COLLECTIONS = (
 )
 NONCE_TTL_MINUTES = 5
 NONCE_RETENTION_MINUTES = 60
+KV_PAGE_SIZE = 1000
+MAX_COLLECTION_RECORDS = 200000
 
 
 class KVStorePreflightError(RuntimeError):
@@ -157,15 +159,39 @@ class SplunkKVRepository:
         return value
     def get_optional(self, key): return self.get_collection_optional(REQUESTS, key)
     def get_collection_optional(self, collection, key):
-        matches = [record for record in self.list_collection(collection) if record.get("_key") == key]
-        if len(matches) > 1: raise ValueError("KV Store returned duplicate deterministic keys.")
-        return matches[0] if matches else None
-    def list_requests(self): return self.list_collection(REQUESTS)
-    def list_collection(self, collection):
-        _response, body = splunk_rest.simpleRequest(kv_uri(collection), sessionKey=self.session_key, method="GET", raiseAllErrors=True)
-        value = json.loads(body)
-        if not isinstance(value, list): raise ValueError("KV Store collection response is not an array.")
-        return value
+        """Read one record by its deterministic key instead of the collection.
+
+        A key that is absent answers 404 and means absent; every other failure
+        still surfaces, so a transport error is never read as a missing record.
+        """
+        if not str(key or ""): raise ValueError("A deterministic KV Store key is required.")
+        try: return self.get(key, collection)
+        except Exception as error:
+            if http_status(error) == 404: return None
+            raise
+    def list_requests(self, key=None):
+        """List the request queue, optionally narrowed to one deterministic key."""
+        return self.list_collection(REQUESTS, query={"_key": str(key)} if key else None)
+    def list_collection(self, collection, query=None):
+        """Read a collection as explicit key-ordered pages.
+
+        An implicit server-side result cap would silently answer part of the
+        ledger as if it were all of it, so every page is requested with its own
+        limit and offset and the inventory is refused once it exceeds the
+        documented bound rather than completed from a truncated read.
+        """
+        records, skip = [], 0
+        while True:
+            getargs = {"limit": str(KV_PAGE_SIZE), "skip": str(skip), "sort": "_key"}
+            if query: getargs["query"] = json.dumps(query, ensure_ascii=True)
+            _response, body = splunk_rest.simpleRequest(kv_uri(collection), sessionKey=self.session_key, method="GET", getargs=getargs, raiseAllErrors=True)
+            page = json.loads(body)
+            if not isinstance(page, list): raise ValueError("KV Store collection response is not an array.")
+            records.extend(page)
+            if len(page) < KV_PAGE_SIZE: return records
+            skip += len(page)
+            if skip > MAX_COLLECTION_RECORDS:
+                raise ValueError("KV Store collection %s exceeds the readable inventory bound." % collection)
     def create(self, record): self._create(REQUESTS, record)
     def update(self, record): self._update(REQUESTS, record)
     def put_nonce(self, record): self._create(NONCES, record)
@@ -228,7 +254,7 @@ def dac_contract_report():
         "activation_gate_default_enabled": True,
         "workflow_revision": "version-bound-request-and-es-base-claims-v1",
         "optional_execution_profile": "four-eyes-execution-v1",
-        "audit_artifact": "deterministic-inactive-content-app-snapshot",
+        "audit_artifact": "deterministic-inactive-detection-snapshot-with-content-app-commitment",
         "private_es_write_routes": [
             EDITOR_BASE + "/detection/versioned",
             VERSIONING_BASE + "/detection/activation/{detection_name}",

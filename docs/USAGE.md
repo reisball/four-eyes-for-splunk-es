@@ -37,6 +37,11 @@ activation. Success requires native read-back. Rejection leaves the candidate
 inactive. Even a combined author/reviewer account cannot approve its own request.
 A shared login is not independent review.
 
+The review shows the detection the request changes. The state of every other
+approved detection is bound to the request as a hash of the approved content app,
+not repeated in it, so review stays about the change and a growing ledger does not
+grow each request.
+
 ## Operator controls
 
 **System status** shows the activation gate and system log. Operator controls

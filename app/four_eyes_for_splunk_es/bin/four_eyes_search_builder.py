@@ -173,10 +173,32 @@ def submit_search_draft(repository, workflow, actor, payload, now=utc_now):
     return stored, record, created
 
 
+def _verify_current_versions(candidates, active_verifier):
+    """Verify natively only the newest ledger-activated version per detection.
+
+    Superseded versions keep the truthful historical state their own ledger
+    records carry, so native reads stay bounded by the number of detections
+    instead of growing with every approved revision ever recorded.
+    """
+    for _ledger_key, item, record, model in candidates.values():
+        if active_verifier is None:
+            active_current = True
+        else:
+            try:
+                active_current = bool(active_verifier(record, model))
+                item["active_check"] = "verified"
+            except Exception:
+                active_current = False
+                item["active_check"] = "unavailable"
+        if active_current:
+            item["version_state"] = "active"
+            item["eligible_for_submit"] = "true"
+
+
 def builder_context(repository, actor, active_verifier=None):
     actor = str(actor or "").strip()
     versions = []
-    latest = {}
+    candidates = {}
     for record in repository.list_requests():
         if record.get("app_name") != CONTENT_APP_ID:
             continue
@@ -196,15 +218,6 @@ def builder_context(repository, actor, active_verifier=None):
             continue
         if model_version < 1:
             continue
-        active_current = ledger_activated
-        active_check = "ledger"
-        if ledger_activated and active_verifier is not None:
-            try:
-                active_current = bool(active_verifier(record, model))
-                active_check = "verified"
-            except Exception:
-                active_current = False
-                active_check = "unavailable"
         detection_id = str(model.get("id") or "")
         item = {
             "row_kind": "version",
@@ -218,21 +231,31 @@ def builder_context(repository, actor, active_verifier=None):
             "es_version": str(record.get("es_version") or ""),
             "status": str(record.get("status") or ""),
             "release_status": str(record.get("release_status") or ""),
-            "active_check": active_check,
-            "version_state": "active" if active_current else ("historical" if ledger_activated else "inactive"),
-            "eligible_for_submit": "true" if active_current else "false",
+            "active_check": "ledger",
+            "version_state": "historical" if ledger_activated else "inactive",
+            "eligible_for_submit": "false",
             "proposed_at": str(record.get("proposed_at") or ""),
         }
-        versions.append(item)
+        versions.append((item, record, model, ledger_activated))
+        if not ledger_activated:
+            continue
+        ledger_key = (model_version, str(record.get("proposed_at") or ""), str(record.get("_key") or ""))
+        if detection_id not in candidates or ledger_key > candidates[detection_id][0]:
+            candidates[detection_id] = (ledger_key, item, record, model)
+    _verify_current_versions(candidates, active_verifier)
+    latest = {}
+    for item, _record, _model, ledger_activated in versions:
         sort_key = (
-            1 if active_current else 0,
+            1 if item["eligible_for_submit"] == "true" else 0,
             1 if ledger_activated else 0,
-            model_version,
-            str(record.get("proposed_at") or ""),
-            str(record.get("_key") or ""),
+            int(item["base_version"]),
+            item["proposed_at"],
+            item["base_request_id"],
         )
+        detection_id = item["detection_id"]
         if detection_id not in latest or sort_key > latest[detection_id][0]:
             latest[detection_id] = (sort_key, item)
+    versions = [item for item, _record, _model, _activated in versions]
     detections = []
     for _sort_key, version in sorted(latest.values(), key=lambda item: item[0], reverse=True):
         detections.append({**version, "row_kind": "detection"})

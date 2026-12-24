@@ -1,4 +1,3 @@
-import base64
 import copy
 import json
 import pathlib
@@ -8,6 +7,7 @@ import unittest
 BIN = pathlib.Path(__file__).parents[1] / "app" / "four_eyes_for_splunk_es" / "bin"
 sys.path.insert(0, str(BIN))
 
+from four_eyes_dac import content_models_hash
 from four_eyes_logic import TransitionError
 from four_eyes_es_delivery import ESDeliveryConflict, ESDeliveryUnavailable
 from four_eyes_workflow import DetectionWorkflow
@@ -20,7 +20,8 @@ class FakeRepository:
         self.records, self.events, self.claims = shared["records"], shared["events"], shared["claims"]
     def get(self, key): return copy.deepcopy(self.records[key])
     def get_optional(self, key): return copy.deepcopy(self.records.get(key))
-    def list_requests(self): return [copy.deepcopy(record) for record in self.records.values()]
+    def list_requests(self, key=None):
+        return [copy.deepcopy(record) for record in self.records.values() if key is None or record["_key"] == key]
     def create(self, record):
         if record["_key"] in self.records: raise ValueError("duplicate")
         self.records[record["_key"]] = copy.deepcopy(record)
@@ -103,7 +104,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(created)
         self.assertEqual(record["status"], "pending")
         self.assertEqual(record["release_status"], "not_released")
-        self.assertIn("candidate_artifact_b64", record)
+        # The artifact is deterministic from the record, so it is bound by hash
+        # instead of stored a second time beside its own inputs.
+        self.assertNotIn("candidate_artifact_b64", record)
+        self.assertNotIn("content_base_models", record)
         self.assertEqual(record["app_name"], "DA-four_eyes_for_splunk_es")
         for name in ("candidate_model_hash", "candidate_conf_hash", "candidate_manifest_hash", "semantic_diff_hash"):
             self.assertRegex(record[name], r"^[0-9a-f]{64}$")
@@ -171,10 +175,14 @@ class WorkflowTests(unittest.TestCase):
 
     def test_every_stored_artifact_binding_is_verified_and_tampering_marks_stale(self):
         mutations = {
-            "candidate_artifact_b64": lambda r: base64.b64encode(b"tampered").decode(),
             "candidate_model": lambda r: r["candidate_model"].replace("Credential Access", "Changed", 1),
             "candidate_manifest": lambda r: "{}",
             "semantic_diff": lambda r: "[]" if r["semantic_diff"] != "[]" else "[{}]",
+            "content_base_hash": lambda r: "0" * 64,
+            "content_hash": lambda r: "0" * 64,
+            "candidate_model_hash": lambda r: "0" * 64,
+            "candidate_conf_hash": lambda r: "0" * 64,
+            "candidate_manifest_hash": lambda r: "0" * 64,
         }
         for field, mutate in mutations.items():
             repo = FakeRepository(); workflow = DetectionWorkflow(repo, now=lambda:"now", mutation_guard=allow_release)
@@ -186,7 +194,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_tampered_candidate_cannot_be_rejected_as_a_shortcut(self):
         record = self.submit()
-        corrupt = dict(record); corrupt["candidate_artifact_b64"] = base64.b64encode(b"tampered").decode(); self.repo.update(corrupt)
+        corrupt = dict(record); corrupt["content_base_hash"] = "0" * 64; self.repo.update(corrupt)
         with self.assertRaisesRegex(TransitionError, "changed|corrupt"):
             self.workflow.decide(corrupt, "reject", "bob", "not acceptable", record["candidate_hash"], nonce_key="reject-tampered")
         self.assertEqual((self.repo.records[record["_key"]]["status"], self.repo.records[record["_key"]]["release_status"]), ("stale", "blocked_tampered"))
@@ -235,8 +243,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(created)
         review = self.workflow.review(rebased)
         self.assertTrue(review["candidate_current"])
-        self.assertEqual(len(review["candidate"]["content_models"]), 2)
-        self.assertEqual(review["candidate"]["conf"].count("disabled = 1"), 2)
+        # The rebased candidate commits to the approved first detection without
+        # copying it, and reviews only the stanza it actually changes.
+        self.assertNotEqual(rebased["content_base_hash"], second["content_base_hash"])
+        self.assertEqual(rebased["content_base_hash"], content_models_hash([first_model]))
+        self.assertEqual(
+            rebased["content_hash"],
+            content_models_hash([first_model, dict(second_model, author="carol")]),
+        )
+        self.assertEqual(review["candidate"]["conf"].count("disabled = 1"), 1)
+        self.assertIn("Account Anomaly", review["candidate"]["conf"])
 
     def test_reconcile_only_marks_corrupt_pending_artifacts_stale(self):
         record=self.submit(); self.assertEqual(self.workflow.reconcile(record["_key"],"admin")["status"],"pending")

@@ -107,5 +107,65 @@ class KVBootstrapTests(unittest.TestCase):
         self.assertIn("could not be created idempotently", str(caught.exception))
 
 
+class KVCollectionReadTests(unittest.TestCase):
+    """Reads stay targeted and never complete an inventory from a capped page."""
+
+    def setUp(self):
+        self.repository = four_eyes_runtime.SplunkKVRepository("system-token")
+
+    def test_a_collection_longer_than_one_page_is_read_completely(self):
+        stored = [{"_key": "request-%05d" % index} for index in range(four_eyes_runtime.KV_PAGE_SIZE + 7)]
+        pages = []
+
+        def request(uri, **kwargs):
+            getargs = kwargs["getargs"]
+            pages.append((int(getargs["skip"]), int(getargs["limit"]), getargs.get("sort")))
+            start = int(getargs["skip"])
+            return {}, json.dumps(stored[start:start + int(getargs["limit"])])
+
+        with patch.object(four_eyes_runtime.splunk_rest, "simpleRequest", side_effect=request, create=True):
+            listed = self.repository.list_requests()
+
+        self.assertEqual(listed, stored)
+        self.assertEqual(pages, [(0, four_eyes_runtime.KV_PAGE_SIZE, "_key"), (four_eyes_runtime.KV_PAGE_SIZE, four_eyes_runtime.KV_PAGE_SIZE, "_key")])
+
+    def test_an_endpoint_that_ignores_the_offset_fails_instead_of_repeating_records(self):
+        page = json.dumps([{"_key": "request-%05d" % index} for index in range(four_eyes_runtime.KV_PAGE_SIZE)])
+
+        with patch.object(four_eyes_runtime.splunk_rest, "simpleRequest", side_effect=lambda uri, **kwargs: ({}, page), create=True):
+            with self.assertRaises(ValueError) as caught:
+                self.repository.list_requests()
+
+        self.assertIn("inventory bound", str(caught.exception))
+
+    def test_one_request_is_read_back_by_key_instead_of_by_whole_queue(self):
+        queries = []
+
+        def request(uri, **kwargs):
+            queries.append(kwargs["getargs"].get("query"))
+            return {}, json.dumps([{"_key": "request-a"}])
+
+        with patch.object(four_eyes_runtime.splunk_rest, "simpleRequest", side_effect=request, create=True):
+            listed = self.repository.list_requests(key="request-a")
+
+        self.assertEqual(listed, [{"_key": "request-a"}])
+        self.assertEqual(queries, [json.dumps({"_key": "request-a"}, ensure_ascii=True)])
+
+    def test_an_optional_record_is_fetched_by_key_and_only_404_means_absent(self):
+        calls = []
+
+        def request(uri, **kwargs):
+            calls.append(uri)
+            raise HttpError(404, "not found")
+
+        with patch.object(four_eyes_runtime.splunk_rest, "simpleRequest", side_effect=request, create=True):
+            self.assertIsNone(self.repository.get_claim_optional("claim-a"))
+        self.assertEqual(calls, [four_eyes_runtime.kv_uri(four_eyes_runtime.CLAIMS, "claim-a")])
+
+        with patch.object(four_eyes_runtime.splunk_rest, "simpleRequest", side_effect=HttpError(503, "unavailable"), create=True):
+            with self.assertRaises(HttpError):
+                self.repository.get_claim_optional("claim-a")
+
+
 if __name__ == "__main__":
     unittest.main()

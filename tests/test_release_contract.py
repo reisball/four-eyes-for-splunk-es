@@ -38,7 +38,7 @@ class ReleaseContractTests(unittest.TestCase):
         candidate = dac.build_candidate(model())
         self.assertEqual(candidate['manifest']['content_app_id'], 'DA-four_eyes_for_splunk_es')
         self.assertEqual(candidate['manifest']['content_app_version'], '0.10.3')
-        self.assertEqual(candidate['manifest']['schema'], 'four-eyes-content-app-manifest-v1')
+        self.assertEqual(candidate['manifest']['schema'], 'four-eyes-content-app-manifest-v2')
         self.assertIn('[Four Eyes - Credential Access - Rule]', candidate['conf'])
         for label, payload in [('bootstrap', bootstrap.archive()), ('export', candidate['artifact'])]:
             with self.subTest(artifact=label), tarfile.open(fileobj=io.BytesIO(payload), mode='r:gz') as archive:

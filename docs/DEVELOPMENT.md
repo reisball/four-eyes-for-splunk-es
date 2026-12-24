@@ -18,6 +18,20 @@ harnesses require separately available browser tooling and must use disposable
 synthetic fixtures, not a live/personal browser session. AppInspect is a separate
 static tool and does not certify Cloud compatibility.
 
+## Measure ledger scaling
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/measure_scaling.py --detections 20,60,500
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/measure_scaling.py --detections 500 --revisions 2
+```
+
+The harness approves detections against an in-memory KV Store and ES stand-in and
+reports stored bytes, REST calls and latency per request as the ledger grows. It
+never contacts a Splunk instance and says nothing about installed Splunk latency
+or any vendor payload limit. `tests/test_ledger_scaling.py` runs a bounded version
+of the same harness; keep it passing when changing request storage, artifact
+serialization, KV lookups or builder verification.
+
 ## Build reproducibly
 
 ```sh
@@ -33,6 +47,13 @@ does not remove pre-existing caches. Inspect before removing known generated fil
 Keep package validation output and environment-specific evidence outside release
 source. The installable app and bootstrap are separate from immutable per-request
 audit/export artifacts; do not change their serialization casually.
+
+A per-request artifact contains the reviewed detection, not every approved one.
+The complete approved content app, before and after the change, is bound by the
+`content_base_sha256` and `content_models_sha256` commitment in the artifact
+manifest, which the request's own hashes and immutable key carry. The artifact is
+deterministic from the stored record alone, so it is never stored beside its own
+inputs, and no unchanged detection is copied into another request.
 
 ## Code layout
 

@@ -40,6 +40,12 @@ current default-open contract (`contract_changed`). Explicitly close the gate
 before evaluation if activation must remain blocked. The gate does not block
 staging, rejection or native administrative operations.
 
+Requests bind the exact artifact serialization of the build that created them. A
+request written by a build with a different artifact manifest schema verifies as
+changed and fails closed, which is the same refusal as tampering; such records are
+not carried into a new installation. Back up and read old evaluation ledgers with
+their own build, and start a changed build on a clean request collection.
+
 ## Uncertain outcomes and conflicts
 
 `activation_unverified` means activation may have succeeded but native read-back

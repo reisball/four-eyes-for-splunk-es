@@ -269,10 +269,10 @@ class FourEyesActionRestHandler(PersistentServerConnectionApplication):
             resource,
         )
         try:
-            listed = next(
-                (item for item in repository.list_requests() if item.get("_key") == stored.get("_key")),
-                None,
-            )
+            # Read back through the queue's own collection endpoint, narrowed to
+            # this key: the same listing the approval queue reads, without
+            # transferring every other request to prove this one is visible.
+            listed = next(iter(repository.list_requests(key=stored.get("_key"))), None)
         except Exception as exc:
             raise PersistenceVerificationError(resource + " in the approval queue", ("list_error",)) from exc
         return verified_readback(
