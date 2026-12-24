@@ -14,7 +14,9 @@ for production. Complete [Installation](INSTALL.md) before submitting a candidat
 
 New detections are staged in `DA-four_eyes_for_splunk_es` with stanza names
 `Four Eyes - <name> - Rule`. Choosing an update does not authorize renaming or
-moving an existing detection from another app.
+moving an existing detection from another app. An update keeps base values the
+Creator has no input for, such as the product list, and leaves the optional
+finding entity unset when the base leaves it unset.
 
 Submission saves an inactive ES version and a bound review request. It does not
 activate a candidate. For updates, the active version remains unchanged until an
