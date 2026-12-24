@@ -147,11 +147,10 @@ class SearchBuilderTests(unittest.TestCase):
         self.assertEqual(result["macro"],"| `four_eyes_authentication_filter`")
         self.assertEqual(result["lookup"],"| lookup identity_lookup_expanded identity AS user OUTPUT identity_tag priority watchlist bunit")
 
-    def test_visualization_derives_locale_and_requires_write_readback(self):
+    def test_visualization_requires_write_readback(self):
         source = pathlib.Path(__file__).parents[1] / "app/four_eyes_for_splunk_es/appserver/static/visualizations/search_builder_v0103/visualization.js"
-        script = "const m=require(%s);let missing='';try{m.requireReadBack({},'Draft')}catch(e){missing=e.message};console.log(JSON.stringify({de:m.endpoint('/draft/save','/de-DE/app/x'),en:m.endpoint('/submit','/en-US/app/x'),missing}));" % json.dumps(str(source))
+        script = "const m=require(%s);let missing='';try{m.requireReadBack({},'Draft')}catch(e){missing=e.message};console.log(JSON.stringify({missing}));" % json.dumps(str(source))
         result=json.loads(subprocess.run(["node","-e",script],check=True,text=True,capture_output=True).stdout)
-        self.assertTrue(result["de"].startswith("/de-DE/splunkd/"));self.assertTrue(result["en"].startswith("/en-US/splunkd/"))
         self.assertIn("status unknown",result["missing"])
 
     def test_visualization_requires_queue_visibility_and_labels_duplicate_submission(self):

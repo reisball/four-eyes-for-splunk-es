@@ -322,19 +322,6 @@ function createSplEditor(parent, options) {
         };
     }
 
-    function localePrefix(pathname) {
-        var match = String(pathname || "").match(/^\/([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)\//);
-        return match ? "/" + match[1] : "";
-    }
-
-    function endpoint(path, pathname) {
-        var locationPath = pathname;
-        if (locationPath === undefined && typeof globalThis.location === "object") {
-            locationPath = globalThis.location.pathname;
-        }
-        return localePrefix(locationPath) + "/splunkd/__raw/servicesNS/nobody/four_eyes_for_splunk_es/four_eyes_approval_action" + path;
-    }
-
     function operationId() {
         try {
             if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
@@ -676,8 +663,6 @@ function createSplEditor(parent, options) {
         macroFragment: macroFragment,
         lookupFragment: lookupFragment,
         appendLine: appendLine,
-        endpoint: endpoint,
-        localePrefix: localePrefix,
         fitEditorWidth: fitEditorWidth,
         requireReadBack: requireReadBack,
         requestMessage: requestMessage,

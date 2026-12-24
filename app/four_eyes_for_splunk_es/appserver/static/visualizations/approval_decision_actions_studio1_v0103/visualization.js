@@ -130,11 +130,6 @@ function createActionTransport(getApi) {
         return node;
     }
 
-    function endpoint(path) {
-        var match = String(globalThis.location && globalThis.location.pathname || "").match(/^\/([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)\//);
-        return (match ? "/" + match[1] : "") + "/splunkd/__raw/servicesNS/nobody/four_eyes_for_splunk_es/four_eyes_approval_action" + path;
-    }
-
     function operationId() {
         try { if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") return "op-" + globalThis.crypto.randomUUID().replace(/-/g, ""); } catch (ignore) {}
         return "op-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 18);
