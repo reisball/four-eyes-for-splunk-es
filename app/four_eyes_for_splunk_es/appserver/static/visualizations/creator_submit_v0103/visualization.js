@@ -342,8 +342,6 @@ function createActionTransport(getApi) {
         });
         return draft;
     }
-    function localePrefix(pathname) { var match=String(pathname || "").match(/^\/([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)\//); return match ? "/" + match[1] : ""; }
-    function endpoint(path, pathname) { var value=pathname; if(value===undefined && typeof globalThis.location==="object") value=globalThis.location.pathname; return localePrefix(value)+"/splunkd/__raw/servicesNS/nobody/four_eyes_for_splunk_es/four_eyes_approval_action"+path; }
     function operationId() { try { if(globalThis.crypto && typeof globalThis.crypto.randomUUID==="function") return "op-"+globalThis.crypto.randomUUID().replace(/-/g,""); } catch(ignore) {} return "op-"+Date.now().toString(36)+Math.random().toString(36).slice(2,18); }
     function requireReadBack(response) { if(!response || !response.verification || response.verification.read_back!==true) throw new Error("Server-side write verification for the review request is missing; status unknown."); if(response.verification.queue_visible!==true) throw new Error("The review request is not yet visible in the server-side approval queue; status unknown."); return response; }
     function requestMessage(response) { var request=response&&response.request||{}, identifier=clean(request._key)||"unknown", status=clean(request.status)||"unknown", release=clean(request.release_status)||"unknown", prefix=response&&response.created===false?"No new review request; an identical request already exists.":(response.message||"Approval request created and confirmed in the approval queue."); return prefix+" ID: "+identifier+" · Status: "+status+"/"+release; }
@@ -449,5 +447,5 @@ function createActionTransport(getApi) {
         try { if (typeof api.getDataSources === "function") state.row = firstRow(api.getDataSources()); } catch (ignore) {}
         render();
     }
-    return {blankDraft: blankDraft, buildDefinition: buildDefinition, validateDraft: validateDraft, forbiddenKey: forbiddenKey, metadataDetectionId: metadataDetectionId, draftFromRow: draftFromRow, endpoint:endpoint, localePrefix:localePrefix, requireReadBack:requireReadBack, requestMessage:requestMessage, boot: boot};
+    return {blankDraft: blankDraft, buildDefinition: buildDefinition, validateDraft: validateDraft, forbiddenKey: forbiddenKey, metadataDetectionId: metadataDetectionId, draftFromRow: draftFromRow, requireReadBack:requireReadBack, requestMessage:requestMessage, boot: boot};
 }));

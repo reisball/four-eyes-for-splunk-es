@@ -42,9 +42,8 @@ class CreatorSubmitTests(unittest.TestCase):
         self.assertIn("model: result.definition",source); self.assertIn("base_model:",source)
         self.assertIn("base_request_id:",source); self.assertIn("base_candidate_hash:",source)
         self.assertNotIn("app_name",source); self.assertNotIn("activation",source.lower()); self.assertNotIn("/detection/",source)
-    def test_submit_derives_locale_and_requires_server_readback(self):
-        result=run('let missing="";try{m.requireReadBack({})}catch(e){missing=e.message};console.log(JSON.stringify({de:m.endpoint("/submit","/de-DE/app/x"),missing}));')
-        self.assertTrue(result["de"].startswith("/de-DE/splunkd/"))
+    def test_submit_requires_server_readback(self):
+        result=run('let missing="";try{m.requireReadBack({})}catch(e){missing=e.message};console.log(JSON.stringify({missing}));')
         self.assertIn("status unknown",result["missing"])
 
 class LifecycleTests(unittest.TestCase):
@@ -105,7 +104,7 @@ class MarkupTests(unittest.TestCase):
     def test_only_submit_component_calls_submit_endpoint(self):
         for path in (SPL_EDITOR,KV_EDITOR,BASE_LOADER,SUBMIT):
             source=path.read_text(); self.assertIn("DashboardExtensionAPI",source); self.assertIn("aria-",source)
-            if path != SUBMIT: self.assertNotIn('endpoint("/submit")',source)
+            if path != SUBMIT: self.assertNotIn('actionTransport.send("submit"',source)
         self.assertIn('actionTransport.send("submit", payload)',SUBMIT.read_text())
     def test_creator_controls_use_english_guidance_and_a_summary_first_preview(self):
         self.assertIn("SPL is transferred to the dashboard",SPL_EDITOR.read_text())
