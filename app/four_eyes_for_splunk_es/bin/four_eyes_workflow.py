@@ -28,6 +28,10 @@ from four_eyes_es_delivery import (
 OPEN_STATUSES = {"pending"}
 MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 BASE_REQUEST_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+# A claim is only ever superseded after confirmed non-activation; the successor
+# is a fresh create-once key, so exclusion never depends on deleting a claim.
+SUPERSEDED_PHASE = "superseded"
+MAX_CLAIM_GENERATIONS = 64
 
 
 def utc_now():
@@ -309,6 +313,21 @@ class DetectionWorkflow:
         self._event(current, updated, "stale", actor, reason)
         return updated
 
+    def _release_for_retry(self, current, claims, actor, reason):
+        """Keep a confirmed non-activation retryable without weakening exclusion.
+
+        Only a failure observed before the native activation request may release
+        its claims, and only by superseding the claims this attempt owns.
+        """
+        updated = dict(current)
+        updated["delivery_error"] = reason
+        self.repository.update(updated)
+        for claim in claims:
+            if claim is not None:
+                self._set_claim_phase(claim, SUPERSEDED_PHASE)
+        self._event(current, updated, "activation_not_attempted", actor, reason)
+        return updated
+
     def _mark_active_content_unverified(self, current, actor, comment, reason, claims, event_actor=None):
         """Record that ES may be running content nobody approved.
 
@@ -374,14 +393,16 @@ class DetectionWorkflow:
         validate_decision(current, action, actor, comment, expected_candidate_hash)
         try:
             candidate = self._verify_api_candidate(current)
-        except (TransitionError, ESDeliveryConflict, ESDeliveryUnavailable) as exc:
-            release_status = (
-                "blocked_es_drift" if isinstance(exc, ESDeliveryConflict)
-                else "blocked_es_unavailable" if isinstance(exc, ESDeliveryUnavailable)
-                else "blocked_tampered"
-            )
+        except ESDeliveryUnavailable as exc:
+            # Unreadable is not changed: nothing was activated, so stay open.
+            self._release_for_retry(current, (claim,), actor, str(exc))
+            raise TransitionError(
+                "ES staging verification is unavailable; the request stays open for a retry."
+            ) from exc
+        except (TransitionError, ESDeliveryConflict) as exc:
             self._mark_stale(
-                current, actor, str(exc), claim, release_status,
+                current, actor, str(exc), claim,
+                "blocked_es_drift" if isinstance(exc, ESDeliveryConflict) else "blocked_tampered",
             )
             raise TransitionError("The reviewed ES version can no longer be trusted.") from exc
 
@@ -392,27 +413,27 @@ class DetectionWorkflow:
                 approved_gate, self._es_claim_scope(current),
             )
             if version_claim is None:
-                self._mark_stale(
-                    current, actor,
-                    "The ES base version was already claimed by another approval.",
-                    claim, "blocked_es_conflict",
+                self._release_for_retry(
+                    current, (claim,), actor,
+                    "The ES base version is claimed by another approval of this base.",
                 )
                 raise TransitionError("A competing candidate already claimed this ES base version.")
             try:
                 self._require_delivery().verify_staged(current, candidate)
             except ESDeliveryConflict as exc:
+                # This candidate drifted; the unchanged base stays approvable.
                 self._mark_stale(current, actor, str(exc), claim, "blocked_es_drift")
-                self._set_claim_phase(version_claim, "stale")
+                self._set_claim_phase(version_claim, SUPERSEDED_PHASE)
                 raise TransitionError("The reviewed ES version changed before activation.") from exc
             except ESDeliveryUnavailable as exc:
-                self._mark_stale(current, actor, str(exc), claim, "blocked_es_unavailable")
-                self._set_claim_phase(version_claim, "stale")
-                raise TransitionError("ES staging verification became unavailable.") from exc
+                self._release_for_retry(current, (claim, version_claim), actor, str(exc))
+                raise TransitionError(
+                    "ES staging verification became unavailable; the request stays open for a retry."
+                ) from exc
             try:
                 self._require_gate("activate", approved_gate)
             except TransitionError as exc:
-                self._mark_stale(current, actor, str(exc), claim, "blocked_gate")
-                self._set_claim_phase(version_claim, "stale")
+                self._release_for_retry(current, (claim, version_claim), actor, str(exc))
                 raise
             try:
                 activation = self._require_delivery().activate(current, candidate)
@@ -425,8 +446,9 @@ class DetectionWorkflow:
                     "against the approved candidate; operator investigation is required."
                 ) from exc
             except ESDeliveryConflict as exc:
+                # Raised by the verification inside activate(), before its POST.
                 self._mark_stale(current, actor, str(exc), claim, "blocked_es_drift")
-                self._set_claim_phase(version_claim, "stale")
+                self._set_claim_phase(version_claim, SUPERSEDED_PHASE)
                 raise TransitionError("The reviewed ES version changed before activation.") from exc
             except ESDeliveryUnavailable as exc:
                 blocked = dict(current)
@@ -576,7 +598,11 @@ class DetectionWorkflow:
                     }
                 else:
                     self._require_delivery().verify_staged(current, candidate)
-                    self._require_gate("activate")
+                    try:
+                        self._require_gate("activate")
+                    except TransitionError:
+                        # A closed gate withholds activation; it is not drift.
+                        return current
                     activation = self._require_delivery().activate(current, candidate)
             except ESPostActivationConflict as exc:
                 return self._mark_active_content_unverified(
@@ -633,7 +659,7 @@ class DetectionWorkflow:
 
     def _claim_transition(self, record, action, actor, nonce_key="", candidate_hash="", gate_fingerprint="", content_base_hash=""):
         content = bool(content_base_hash)
-        key = claim_key("content", CONTENT_APP_ID + "\0" + content_base_hash) if content else transition_claim_key(record["_key"])
+        subject = CONTENT_APP_ID + "\0" + content_base_hash if content else record["_key"]
         # Random per attempt: repository read-back recovery only belongs to
         # this create, never to another HTTP invocation with the same action.
         # ES lock scopes contain NUL separators for deterministic identity.
@@ -642,13 +668,27 @@ class DetectionWorkflow:
             hashlib.sha256(content_base_hash.encode("utf-8")).hexdigest()
             if "\0" in content_base_hash else content_base_hash
         )
-        claim = {"_key": key, "owner_id": uuid.uuid4().hex,
-                 "claim_kind": "content_release" if content else "request_transition",
-                 "request_id": record["_key"], "nonce_key": nonce_key, "action": action,
-                 "actor": actor, "candidate_hash": candidate_hash,
-                 "content_base_hash": stored_base_hash, "gate_fingerprint": gate_fingerprint,
-                 "claimed_at": self.now(), "phase": "claimed", "updated_at": self.now()}
-        return claim if self.repository.create_claim_once(claim) else None
+        for generation in range(MAX_CLAIM_GENERATIONS):
+            # A superseded claim proved its transition never activated anything.
+            # Its successor is a new create-once key, so exactly one caller still
+            # wins each generation and no claim is ever deleted or reassigned.
+            scope = subject if not generation else "%s\0retry\0%d" % (subject, generation)
+            key = (
+                claim_key("content", scope) if content else transition_claim_key(scope)
+            )
+            claim = {"_key": key, "owner_id": uuid.uuid4().hex,
+                     "claim_kind": "content_release" if content else "request_transition",
+                     "request_id": record["_key"], "nonce_key": nonce_key, "action": action,
+                     "actor": actor, "candidate_hash": candidate_hash,
+                     "content_base_hash": stored_base_hash, "gate_fingerprint": gate_fingerprint,
+                     "generation": generation,
+                     "claimed_at": self.now(), "phase": "claimed", "updated_at": self.now()}
+            if self.repository.create_claim_once(claim):
+                return claim
+            existing = self.repository.get_claim_optional(key)
+            if existing is None or existing.get("phase") != SUPERSEDED_PHASE:
+                return None
+        return None
 
     def _set_claim_phase(self, claim, phase):
         updated = dict(claim); updated["phase"] = phase; updated["updated_at"] = self.now(); self.repository.update_claim(updated)

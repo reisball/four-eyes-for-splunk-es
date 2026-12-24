@@ -54,6 +54,17 @@ Reconciliation only observes this state: it never activates or rolls back, and i
 completes the request with the original decision attribution only after the exact
 approved content is verified active. Investigate the native version first.
 
+A failure observed *before* the native activation request is a confirmed
+non-activation. The request then stays open and reviewable, its last error is
+recorded as an `activation_not_attempted` audit event, and the claims that
+attempt owned are superseded so the same candidate and any other candidate on the
+unchanged base remain approvable. A superseded claim is never deleted or
+reassigned: the next attempt creates its own claim, so exactly one approval can
+still hold the request and its ES base version. Temporary unavailability and a
+closed gate are recoverable this way; observed drift still stales the drifted
+candidate. Reconciliation while the gate is closed changes nothing; reopen the
+gate and reconcile again.
+
 Claims fail closed rather than being automatically leased/deleted. Investigate
 ambiguous KV writes or interruptions against authoritative request and native ES
 state. ES/DLX calls can time out after a partial operation; a timeout does not mean

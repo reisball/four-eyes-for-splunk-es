@@ -12,7 +12,7 @@ for name in ("splunk", "splunk.rest"):
 sys.modules["splunk"].rest = sys.modules["splunk.rest"]
 
 from four_eyes_logic import TransitionError
-from four_eyes_es_delivery import SplunkESVersionDelivery
+from four_eyes_es_delivery import ESDeliveryUnavailable, SplunkESVersionDelivery
 from four_eyes_workflow import DetectionWorkflow
 from test_dac import model
 from test_es_delivery import FakeES
@@ -97,6 +97,122 @@ class APIFirstEndToEndTests(unittest.TestCase):
         self.assertEqual((final["release_status"], es.active_version), ("activated", "1.3"))
         self.assertEqual(es._saved()["search"], "index=approved")
         self.assertEqual(workflow._ready_content_models(), [final_model])
+
+
+class FlakyVerification:
+    """Real delivery with one bound staging verification read made unavailable."""
+
+    def __init__(self, delivery, fail_call):
+        self.delivery = delivery
+        self.fail_call = fail_call
+        self.calls = 0
+
+    def __getattr__(self, name):
+        return getattr(self.delivery, name)
+
+    def verify_staged(self, record, candidate):
+        self.calls += 1
+        if self.calls == self.fail_call:
+            raise ESDeliveryUnavailable("ES staging read timed out")
+        return self.delivery.verify_staged(record, candidate)
+
+
+class PreActivationFailureTests(unittest.TestCase):
+    """A confirmed non-activation must never consume the base for everyone."""
+
+    def setUp(self):
+        self.es = FakeES()
+        self.repository = FakeRepository()
+        self.delivery = FlakyVerification(
+            SplunkESVersionDelivery("system", requester=self.es), fail_call=0
+        )
+        self.workflow = DetectionWorkflow(
+            self.repository,
+            now=lambda: "2026-09-07T19:00:00Z",
+            mutation_guard=allow_release,
+            delivery=self.delivery,
+        )
+        self.base = dict(model(), version=1, search="index=old", modification_date="2026-09-02")
+        created = self.workflow.submit("alice", {
+            "change_type": "create", "reason": "new", "model": self.base,
+        })[0]
+        self.workflow.decide(
+            created, "approve", "bob", "reviewed", created["candidate_hash"],
+            nonce_key="create", gate_fingerprint="local-contract-fingerprint",
+        )
+
+    def update(self, search, reason):
+        return self.workflow.submit("alice", {
+            "change_type": "update", "reason": reason,
+            "model": dict(model(), search=search), "base_model": self.base,
+        })[0]
+
+    def test_a_healthy_candidate_on_the_same_base_is_approvable_after_a_read_failure(self):
+        blocked = self.update("index=first", "first candidate")
+        self.delivery.calls = 0
+        self.delivery.fail_call = 3
+        with self.assertRaisesRegex(TransitionError, "stays open for a retry"):
+            self.workflow.decide(
+                blocked, "approve", "bob", "reviewed", blocked["candidate_hash"],
+                nonce_key="flaky", gate_fingerprint="local-contract-fingerprint",
+            )
+        self.assertEqual(self.es.active_version, "1.1")
+        stored = self.repository.records[blocked["_key"]]
+        self.assertEqual((stored["status"], stored["release_status"]), ("pending", "staged_inactive"))
+
+        self.delivery.fail_call = 0
+        healthy = self.update("index=second", "second candidate")
+        approved = self.workflow.decide(
+            healthy, "approve", "carol", "reviewed", healthy["candidate_hash"],
+            nonce_key="healthy", gate_fingerprint="local-contract-fingerprint",
+        )
+        self.assertEqual(approved["release_status"], "activated")
+        self.assertEqual(self.es.active_version, approved["es_version"])
+        self.assertEqual(self.es._saved()["search"], "index=second")
+
+    def test_the_same_candidate_is_approvable_again_once_reads_recover(self):
+        blocked = self.update("index=first", "first candidate")
+        self.delivery.calls = 0
+        self.delivery.fail_call = 3
+        with self.assertRaises(TransitionError):
+            self.workflow.decide(
+                blocked, "approve", "bob", "reviewed", blocked["candidate_hash"],
+                nonce_key="flaky", gate_fingerprint="local-contract-fingerprint",
+            )
+        self.delivery.fail_call = 0
+        stored = self.repository.records[blocked["_key"]]
+        approved = self.workflow.decide(
+            stored, "approve", "bob", "reviewed", stored["candidate_hash"],
+            nonce_key="retry", gate_fingerprint="local-contract-fingerprint",
+        )
+        self.assertEqual(approved["release_status"], "activated")
+        self.assertEqual(self.es.active_version, approved["es_version"])
+        self.assertEqual(self.es._saved()["search"], "index=first")
+
+    def test_a_candidate_whose_base_really_moved_still_fails_closed(self):
+        blocked = self.update("index=first", "first candidate")
+        self.delivery.calls = 0
+        self.delivery.fail_call = 3
+        with self.assertRaises(TransitionError):
+            self.workflow.decide(
+                blocked, "approve", "bob", "reviewed", blocked["candidate_hash"],
+                nonce_key="flaky", gate_fingerprint="local-contract-fingerprint",
+            )
+        self.delivery.fail_call = 0
+        healthy = self.update("index=second", "second candidate")
+        self.workflow.decide(
+            healthy, "approve", "carol", "reviewed", healthy["candidate_hash"],
+            nonce_key="healthy", gate_fingerprint="local-contract-fingerprint",
+        )
+        stored = self.repository.records[blocked["_key"]]
+        with self.assertRaisesRegex(TransitionError, "staged ES version changed"):
+            self.workflow.decide(
+                stored, "approve", "bob", "reviewed", stored["candidate_hash"],
+                nonce_key="too-late", gate_fingerprint="local-contract-fingerprint",
+            )
+        reconciled = self.workflow.reconcile(blocked["_key"], "operator")
+        self.assertEqual((reconciled["status"], reconciled["release_status"]), ("stale", "blocked_es_drift"))
+        self.assertEqual(self.es._saved()["search"], "index=second")
 
 
 class ContentChangingES(FakeES):
