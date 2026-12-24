@@ -1,6 +1,5 @@
 """Four-eyes workflow for versioned ES detections and bound audit artifacts."""
 
-import base64
 import hashlib
 import json
 import re
@@ -101,18 +100,13 @@ class DetectionWorkflow:
         return canonicalize_content_models(models)
 
     def _content_base_is_current(self, record, candidate):
+        # The candidate commits to its content app by hash, so comparing the
+        # current ledger hash detects exactly the same drift as comparing models.
         if record.get("status") == "approved" and record.get("release_status") == "ready":
-            current = self._ready_content_models()
-            return (
-                canonical_json(current) == canonical_json(candidate["content_models"])
-                and content_models_hash(current) == candidate["content_hash"]
-            )
+            return content_models_hash(self._ready_content_models()) == candidate["content_hash"]
         base_model = json.loads(record["base_model"]) if record.get("base_model") else None
         current = self._content_baseline(record.get("change_type"), base_model)
-        return (
-            canonical_json(current) == canonical_json(candidate["content_base_models"])
-            and content_models_hash(current) == candidate["content_base_hash"]
-        )
+        return content_models_hash(current) == candidate["content_base_hash"]
 
     def _stage_record(self, record, candidate, change_type, base_model, actor, reason, recover=False):
         delivery = self._require_delivery()
@@ -238,10 +232,8 @@ class DetectionWorkflow:
             "content_hash": candidate["content_hash"],
             "candidate_manifest_hash": candidate["manifest_hash"],
             "semantic_diff_hash": candidate["diff_hash"],
-            "candidate_artifact_b64": base64.b64encode(candidate["artifact"]).decode("ascii"),
             "candidate_model": canonical_json(candidate["model"]),
             "base_model": canonical_json(base_model) if base_model else "",
-            "content_base_models": canonical_json(candidate["content_base_models"]),
             "candidate_manifest": canonical_json(candidate["manifest"]),
             "semantic_diff": canonical_json(candidate["semantic_diff"]),
             "status": "staging" if api_first else "pending",
@@ -263,26 +255,34 @@ class DetectionWorkflow:
         return record, True
 
     def _rebuild(self, record):
+        """Rebuild the bound artifact from the record alone, without the ledger.
+
+        The stored content-app commitment is an artifact input, so tampering
+        with it changes the rebuilt artifact hash, which the immutable request
+        key binds.  Rebuilding stays independent of how large the ledger grew.
+        """
         try:
             model = json.loads(record.get("candidate_model") or "")
             base = json.loads(record["base_model"]) if record.get("base_model") else None
-            content_base = json.loads(record.get("content_base_models") or "")
-            candidate = build_candidate(model, base, content_base)
-            stored_artifact = base64.b64decode(record.get("candidate_artifact_b64") or "", validate=True)
+            candidate = build_candidate(model, base, commitment={
+                "content_base_sha256": str(record.get("content_base_hash") or ""),
+                "content_models_sha256": str(record.get("content_hash") or ""),
+            })
         except Exception as exc:
             raise TransitionError("Stored candidate is corrupt or incomplete.") from exc
         checks = {
             "artifact_hash": candidate["artifact_sha256"] == record.get("candidate_hash"),
-            "artifact_bytes": stored_artifact == candidate["artifact"],
+            "request_key": request_key(
+                candidate["model"]["id"], candidate["model"]["version"],
+                candidate["artifact_sha256"], candidate["manifest"]["base_model_sha256"],
+                candidate["content_base_hash"],
+            ) == record.get("_key"),
             "model_hash": candidate["model_hash"] == record.get("candidate_model_hash"),
             "conf_hash": candidate["conf_hash"] == record.get("candidate_conf_hash"),
-            "content_base_hash": candidate["content_base_hash"] == record.get("content_base_hash"),
-            "content_hash": candidate["content_hash"] == record.get("content_hash"),
             "manifest_hash": candidate["manifest_hash"] == record.get("candidate_manifest_hash"),
             "diff_hash": candidate["diff_hash"] == record.get("semantic_diff_hash"),
             "manifest": canonical_json(candidate["manifest"]) == record.get("candidate_manifest"),
             "diff": canonical_json(candidate["semantic_diff"]) == record.get("semantic_diff"),
-            "content_base": canonical_json(candidate["content_base_models"]) == record.get("content_base_models"),
         }
         return candidate, checks
 

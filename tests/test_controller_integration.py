@@ -37,8 +37,8 @@ class Repository(FakeRepository):
         return super().get(key)
     def get_draft_optional(self,key):return copy.deepcopy(self.drafts.get(key))
     def put_draft(self,value):self.drafts[value['_key']]=copy.deepcopy(value)
-    def list_requests(self):return [] if self.hide_request_queue else super().list_requests()
-    def list_collection(self,collection):
+    def list_requests(self,key=None):return [] if self.hide_request_queue else super().list_requests(key)
+    def list_collection(self,collection,query=None):
         if collection!='four_eyes_search_drafts':raise AssertionError(collection)
         return [copy.deepcopy(value) for value in self.drafts.values()]
 

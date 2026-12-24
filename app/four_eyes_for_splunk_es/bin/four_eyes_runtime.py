@@ -157,12 +157,22 @@ class SplunkKVRepository:
         return value
     def get_optional(self, key): return self.get_collection_optional(REQUESTS, key)
     def get_collection_optional(self, collection, key):
-        matches = [record for record in self.list_collection(collection) if record.get("_key") == key]
-        if len(matches) > 1: raise ValueError("KV Store returned duplicate deterministic keys.")
-        return matches[0] if matches else None
-    def list_requests(self): return self.list_collection(REQUESTS)
-    def list_collection(self, collection):
-        _response, body = splunk_rest.simpleRequest(kv_uri(collection), sessionKey=self.session_key, method="GET", raiseAllErrors=True)
+        """Read one record by its deterministic key instead of the collection.
+
+        A key that is absent answers 404 and means absent; every other failure
+        still surfaces, so a transport error is never read as a missing record.
+        """
+        if not str(key or ""): raise ValueError("A deterministic KV Store key is required.")
+        try: return self.get(key, collection)
+        except Exception as error:
+            if http_status(error) == 404: return None
+            raise
+    def list_requests(self, key=None):
+        """List the request queue, optionally narrowed to one deterministic key."""
+        return self.list_collection(REQUESTS, query={"_key": str(key)} if key else None)
+    def list_collection(self, collection, query=None):
+        getargs = {"query": json.dumps(query, ensure_ascii=True)} if query else None
+        _response, body = splunk_rest.simpleRequest(kv_uri(collection), sessionKey=self.session_key, method="GET", getargs=getargs, raiseAllErrors=True)
         value = json.loads(body)
         if not isinstance(value, list): raise ValueError("KV Store collection response is not an array.")
         return value
@@ -228,7 +238,7 @@ def dac_contract_report():
         "activation_gate_default_enabled": True,
         "workflow_revision": "version-bound-request-and-es-base-claims-v1",
         "optional_execution_profile": "four-eyes-execution-v1",
-        "audit_artifact": "deterministic-inactive-content-app-snapshot",
+        "audit_artifact": "deterministic-inactive-detection-snapshot-with-content-app-commitment",
         "private_es_write_routes": [
             EDITOR_BASE + "/detection/versioned",
             VERSIONING_BASE + "/detection/activation/{detection_name}",
