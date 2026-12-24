@@ -31,10 +31,14 @@ handlers. ES Detection Versioning must cover `DA-four_eyes_for_splunk_es`, the
 Four Eyes Detections content app. The user interface and validation messages are
 in English.
 
-The integration currently uses **internal ES APIs** to create and update detection
-versions and activate approved versions. This describes the current implementation.
-We are awaiting official publication of these APIs and intend to move to officially
-published interfaces when they become available; no vendor release date is assumed.
+The integration makes one deliberate exception to using documented interfaces: the
+**internal ES detection versioning and editor APIs** of `SA-Detections` and
+`SA-ContentVersioning`, which it uses to read versioned detection content and
+version state, to create and update detection versions, and to activate approved
+versions. Every other Splunk or ES endpoint the app calls is a documented one.
+This describes the current implementation. We are awaiting official publication of
+these APIs and intend to move to officially published interfaces when they become
+available; no vendor release date is assumed.
 Evaluate the app for your exact Splunk/ES versions. Splunk Cloud and search-head clustering are not qualified.
 This is not an instance-wide guard against administrators, host operators or other
 privileged deployment paths. Read [Limitations](docs/LIMITATIONS.md).
