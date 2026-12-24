@@ -1,6 +1,7 @@
 """Release-facing regressions, separate from synthetic Unicode user-data fixtures."""
 import ast
 import configparser
+import hashlib
 import importlib.util
 import io
 import json
@@ -13,6 +14,23 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'app/four_eyes_for_splunk_es'
 VIEWS = APP / 'default/data/ui/views'
+# docs/INSTALL.md promises an incremented `[install] build` for static-cache
+# invalidation. That promise only holds while the value moves whenever a
+# browser-cached asset moves, so the shipped build is pinned together with a
+# digest of appserver/static. Raise the build and refresh both constants in the
+# same commit; see docs/DEVELOPMENT.md, "Browser asset identities".
+STATIC_ASSET_BUILD = '2026122401'
+STATIC_ASSET_SHA256 = '4d8a104bffafaa23e9cbee775e8534870b63067d646c1afd3d30a662911ce7a8'
+
+
+def static_asset_digest():
+    digest = hashlib.sha256()
+    for path in sorted((APP / 'appserver/static').rglob('*')):
+        if path.is_file():
+            digest.update(path.relative_to(APP).as_posix().encode('utf-8'))
+            digest.update(b'\0')
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
 
 
 class ReleaseContractTests(unittest.TestCase):
@@ -29,7 +47,7 @@ class ReleaseContractTests(unittest.TestCase):
             self.assertEqual(workflow[section]['version'], '0.10.3')
         self.assertEqual(workflow['id']['name'], 'four_eyes_for_splunk_es')
         self.assertEqual(workflow['package']['id'], 'four_eyes_for_splunk_es')
-        self.assertEqual(workflow['install']['build'], '2026111603')
+        self.assertEqual(workflow['install']['build'], STATIC_ASSET_BUILD)
         spec = importlib.util.spec_from_file_location('identity_bootstrap', ROOT / 'scripts/build_content_app_bootstrap.py')
         bootstrap = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(bootstrap)
@@ -49,6 +67,19 @@ class ReleaseContractTests(unittest.TestCase):
                 self.assertEqual(app_conf['ui']['label'], 'Four Eyes Detections')
                 for section in ('launcher', 'id'):
                     self.assertEqual(app_conf[section]['version'], '0.10.3')
+
+    def test_changed_browser_assets_cannot_ship_under_an_unchanged_install_build(self):
+        workflow = configparser.RawConfigParser()
+        workflow.read(APP / 'default/app.conf')
+        build = workflow['install']['build']
+        self.assertRegex(build, r'^[1-9][0-9]*$')
+        self.assertEqual(build, STATIC_ASSET_BUILD)
+        self.assertEqual(
+            static_asset_digest(), STATIC_ASSET_SHA256,
+            'Browser assets changed under appserver/static. Raise [install] build in '
+            'default/app.conf and update STATIC_ASSET_BUILD and STATIC_ASSET_SHA256 '
+            'in the same commit, so a cached session still loads the new JavaScript.',
+        )
 
     def test_visualization_asset_ids_are_exactly_versioned_across_registration_and_views(self):
         # Splunk's asset URL uses the platform build, not our app build. Version
