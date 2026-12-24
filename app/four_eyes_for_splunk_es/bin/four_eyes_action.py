@@ -2,10 +2,14 @@
 """One explicit Studio action, authenticated ONLY as the invoking search user."""
 import base64
 import json
+import os
 import re
+import sys
 
-import splunk.Intersplunk as intersplunk
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
+
 import splunk.rest as splunk_rest
+from splunklib.searchcommands import Configuration, EventingCommand, dispatch
 
 BASE = "/servicesNS/nobody/four_eyes_for_splunk_es/four_eyes_approval_action"
 PATHS = {"submit": "/submit", "draft": "/draft/save", "builder_submit": "/builder/submit", "decide": "/decide"}
@@ -88,10 +92,25 @@ def execute(rows, settings, request=None):
     return [{"four_eyes_operation_id": operation_id, "four_eyes_action_result": json.dumps(result)}]
 
 
-def main():
-    rows, _unused, settings = intersplunk.getOrganizedResults()
-    intersplunk.outputResults(execute(rows, settings))
+@Configuration()
+class FourEyesAction(EventingCommand):
+    """Events-pipeline command: splunkd runs it on the search head only.
+
+    Protocol v2 delivers input in chunks, so the request rows are held until
+    splunkd marks the last one and the backend is contacted exactly once.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._requests = []
+
+    def transform(self, records):
+        self._requests.extend(records)
+        if not getattr(self.metadata, "finished", False):
+            return []
+        settings = {"sessionKey": getattr(self.metadata.searchinfo, "session_key", ""),
+                    "preview": getattr(self.metadata, "preview", False)}
+        return execute(self._requests, settings)
 
 
-if __name__ == "__main__":
-    main()
+dispatch(FourEyesAction, sys.argv, sys.stdin, sys.stdout, __name__)

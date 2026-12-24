@@ -13,11 +13,15 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).parents[1]
 BIN = ROOT / 'app/four_eyes_for_splunk_es/bin'
 sys.path.insert(0, str(BIN))
-for name in ['splunk', 'splunk.rest', 'splunk.Intersplunk']:
+for name in ['splunk', 'splunk.rest']:
     sys.modules.setdefault(name, types.ModuleType(name))
 sys.modules['splunk'].rest = sys.modules['splunk.rest']
-sys.modules['splunk'].Intersplunk = sys.modules['splunk.Intersplunk']
 import four_eyes_action
+from splunklib.searchcommands import EventingCommand
+
+def command_metadata(session_key='only-user-session', preview=False, finished=True):
+    """Stand in for the protocol v2 getinfo metadata splunkd sends."""
+    return types.SimpleNamespace(searchinfo=types.SimpleNamespace(session_key=session_key), preview=preview, finished=finished)
 
 ID = 'op-transport123'
 def row(operation='submit', **payload):
@@ -85,7 +89,30 @@ class CommandTests(unittest.TestCase):
     def test_command_registers_on_search_head_without_preview(self):
         conf=configparser.ConfigParser();conf.read(ROOT/'app/four_eyes_for_splunk_es/default/commands.conf')
         stanza=conf['foureyesaction']
-        self.assertEqual(stanza['local'],'true');self.assertEqual(stanza['passauth'],'true');self.assertEqual(stanza['run_in_preview'],'false')
+        self.assertEqual(stanza['chunked'],'true');self.assertEqual(stanza['run_in_preview'],'false')
+        # Protocol v2 ignores these; the command class carries the guarantees instead.
+        for ignored in ['local','passauth','enableheader','retainsevents','streaming','supports_rawargs']:
+            self.assertNotIn(ignored,stanza)
+        # The events pipeline runs on the search head; it is never distributed.
+        self.assertTrue(issubclass(four_eyes_action.FourEyesAction,EventingCommand))
+    def test_session_key_comes_from_searchinfo_and_preview_never_reaches_the_backend(self):
+        backend=Mock(return_value=({'status':200},json.dumps(success())))
+        with patch.object(four_eyes_action.splunk_rest,'simpleRequest',backend,create=True):
+            preview=four_eyes_action.FourEyesAction();preview._metadata=command_metadata(preview=True)
+            self.assertEqual(list(preview.transform(iter([row()]))),[])
+            backend.assert_not_called()
+            command=four_eyes_action.FourEyesAction();command._metadata=command_metadata()
+            result=body(list(command.transform(iter([row()]))))
+        self.assertTrue(result['ok']);self.assertEqual(backend.call_args.kwargs['sessionKey'],'only-user-session')
+    def test_chunked_input_reaches_the_backend_exactly_once(self):
+        backend=Mock(return_value=({'status':200},json.dumps(success())))
+        command=four_eyes_action.FourEyesAction();command._metadata=command_metadata(finished=False)
+        with patch.object(four_eyes_action.splunk_rest,'simpleRequest',backend,create=True):
+            self.assertEqual(list(command.transform(iter([row()]))),[])
+            backend.assert_not_called()
+            command._metadata.finished=True
+            result=body(list(command.transform(iter([]))))
+        backend.assert_called_once();self.assertTrue(result['ok'])
 
 class StudioBridgeTests(unittest.TestCase):
     def test_native_namespaced_dispatch_has_no_refresh_dependency_or_url_token(self):

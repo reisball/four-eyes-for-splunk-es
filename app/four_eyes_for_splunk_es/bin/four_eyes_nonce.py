@@ -6,17 +6,28 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
 
-import splunk.Intersplunk as intersplunk
 import splunk.rest as splunk_rest
+from splunklib.searchcommands import Configuration, EventingCommand, dispatch
 
 
 ENDPOINT = "/servicesNS/nobody/four_eyes_for_splunk_es/four_eyes_approval/nonce"
 
 
-def main():
-    results, _unused, settings = intersplunk.getOrganizedResults()
-    session_key = settings.get("sessionKey") or settings.get("session_key")
+def aligned(rows):
+    """Give every row the union of all field names, as protocol v1 did.
+
+    The SDK record writer takes its field set from the first record of a chunk,
+    and a per-request review projection does not have to be uniform.
+    """
+    names = {}
+    for row in rows:
+        names.update(dict.fromkeys(row))
+    return [{name: row.get(name, "") for name in names} for row in rows]
+
+
+def decorate(results, session_key):
     for row in results:
         row["review_actor"] = ""
         row["can_decide"] = "false"
@@ -55,8 +66,15 @@ def main():
             row["gate_reason"] = str(gate.get("reason") or "unknown")[:120]
         except Exception as exc:
             row["decision_error"] = str(exc)[:300]
-    intersplunk.outputResults(results)
+    return results
 
 
-if __name__ == "__main__":
-    main()
+@Configuration()
+class FourEyesNonce(EventingCommand):
+    """Events-pipeline command: splunkd runs it on the search head only."""
+
+    def transform(self, records):
+        return aligned(decorate(list(records), getattr(self.metadata.searchinfo, "session_key", "")))
+
+
+dispatch(FourEyesNonce, sys.argv, sys.stdin, sys.stdout, __name__)

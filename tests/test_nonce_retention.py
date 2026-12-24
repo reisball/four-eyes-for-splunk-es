@@ -19,11 +19,15 @@ BIN = pathlib.Path(__file__).parents[1] / "app" / "four_eyes_for_splunk_es" / "b
 VIEWS = pathlib.Path(__file__).parents[1] / "app/four_eyes_for_splunk_es/default/data/ui/views"
 sys.path.insert(0, str(BIN))
 
-for name in ["splunk", "splunk.rest", "splunk.Intersplunk", "splunk.persistconn", "splunk.persistconn.application"]:
+for name in ["splunk", "splunk.rest", "splunk.persistconn", "splunk.persistconn.application"]:
     sys.modules.setdefault(name, types.ModuleType(name))
 sys.modules["splunk.persistconn.application"].PersistentServerConnectionApplication = object
 sys.modules["splunk"].rest = sys.modules["splunk.rest"]
-sys.modules["splunk"].Intersplunk = sys.modules["splunk.Intersplunk"]
+
+
+def command_metadata(session_key="test-session", preview=False, finished=True):
+    """Stand in for the protocol v2 getinfo metadata splunkd sends."""
+    return types.SimpleNamespace(searchinfo=types.SimpleNamespace(session_key=session_key), preview=preview, finished=finished)
 
 import four_eyes_action_rest as action
 import four_eyes_carrier
@@ -287,16 +291,16 @@ class DecisionTokenUnderPruningTests(unittest.TestCase):
 
 class StatusViewTests(unittest.TestCase):
     def run_carrier(self, rows):
-        sent, output = {}, []
+        sent = {}
 
         def transport(endpoint, **kwargs):
             sent.update(kwargs)
             return {}, json.dumps({"ok": True, "actor": "alice", "minted": False, "release_gate_enabled": False, "gate_reason": "not_enabled"})
 
-        with patch.object(four_eyes_carrier.intersplunk, "getOrganizedResults", return_value=(rows, None, {"sessionKey": "test-session"}), create=True), \
-             patch.object(four_eyes_carrier.intersplunk, "outputResults", side_effect=lambda results: output.extend(results), create=True), \
-             patch.object(four_eyes_carrier.splunk_rest, "simpleRequest", side_effect=transport, create=True):
-            four_eyes_carrier.main()
+        command = four_eyes_carrier.FourEyesCarrier()
+        command._metadata = command_metadata()
+        with patch.object(four_eyes_carrier.splunk_rest, "simpleRequest", side_effect=transport, create=True):
+            output = list(command.transform(iter(rows)))
         return json.loads(sent["jsonargs"]), output[0]
 
     def test_only_a_status_row_asks_the_controller_to_skip_minting(self):

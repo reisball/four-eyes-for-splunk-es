@@ -6,27 +6,25 @@ so read-only views refresh without minting action tokens.
 """
 
 import json
+import os
+import sys
 
-import splunk.Intersplunk as intersplunk
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
+
 import splunk.rest as splunk_rest
+from splunklib.searchcommands import Configuration, EventingCommand, dispatch
 
 
 ENDPOINT = "/servicesNS/nobody/four_eyes_for_splunk_es/four_eyes_approval/carrier"
 
 
-def main():
-    results, _unused, settings = intersplunk.getOrganizedResults()
-    status_only = any(
-        str(event.get("four_eyes_mode") or "").strip().casefold() == "status"
-        for event in results or []
-    )
+def carrier_row(session_key, status_only):
     row = {
         "workflow_actor": "", "submit_token": "", "builder_submit_token": "", "draft_token": "", "expires_at": "",
         "workflow_error": "", "release_gate_enabled": "false",
         "can_submit": "false", "can_manage_release_gate": "false",
         "gate_reason": "unknown",
     }
-    session_key = settings.get("sessionKey") or settings.get("session_key")
     if not session_key:
         row["workflow_error"] = "The search job did not receive a Splunk session token."
     else:
@@ -52,8 +50,29 @@ def main():
             })
         except Exception as exc:
             row["workflow_error"] = str(exc)[:300]
-    intersplunk.outputResults([row])
+    return row
 
 
-if __name__ == "__main__":
-    main()
+@Configuration()
+class FourEyesCarrier(EventingCommand):
+    """Events-pipeline command: splunkd runs it on the search head only.
+
+    Protocol v2 delivers input in chunks, so the requested mode is collected
+    until splunkd marks the last one and exactly one token row is issued.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._status_only = False
+
+    def transform(self, records):
+        self._status_only = any(
+            str(event.get("four_eyes_mode") or "").strip().casefold() == "status"
+            for event in records
+        ) or self._status_only
+        if not getattr(self.metadata, "finished", False):
+            return []
+        return [carrier_row(getattr(self.metadata.searchinfo, "session_key", ""), self._status_only)]
+
+
+dispatch(FourEyesCarrier, sys.argv, sys.stdin, sys.stdout, __name__)

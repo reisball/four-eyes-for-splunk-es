@@ -52,7 +52,7 @@ def forbidden_network(event, args):
 sys.addaudithook(forbidden_network)
 
 # Only Splunk transport/persistent-connection API are replaced, not app code.
-for name in ("splunk", "splunk.rest", "splunk.Intersplunk",
+for name in ("splunk", "splunk.rest",
              "splunk.persistconn", "splunk.persistconn.application"):
     module = types.ModuleType(name)
     module.__path__ = []
