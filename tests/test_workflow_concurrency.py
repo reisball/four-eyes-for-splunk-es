@@ -3,7 +3,7 @@ import copy
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import unittest
-from four_eyes_logic import TransitionError
+from four_eyes_logic import PersistenceVerificationError, TransitionError
 from four_eyes_workflow import DetectionWorkflow
 from test_workflow import FakeDelivery, FakeRepository, allow_release
 from test_dac import model
@@ -122,5 +122,41 @@ class RetryGenerationConcurrencyTests(unittest.TestCase):
         with self.assertRaises(TransitionError):
             self.workflow.decide(record,'approve','carol','reviewed',record['candidate_hash'])
         self.assertEqual({claim['phase'] for claim in self.repo.claims.values()},{'activation_unverified'})
+
+class InterruptedRepository(AtomicRepository):
+    def __init__(self):super().__init__();self.fail_release_status=''
+    def update(self,record):
+        with self.lock:
+            if self.fail_release_status and record.get('release_status')==self.fail_release_status:
+                self.fail_release_status='';raise RuntimeError('KV Store write failed')
+        super().update(record)
+
+class InterruptedDecisionReconcileTests(unittest.TestCase):
+    """Concurrent recovery of one interrupted approval stays exactly consistent."""
+    def setUp(self):
+        self.repo=InterruptedRepository();self.delivery=FakeDelivery()
+        self.workflow=DetectionWorkflow(self.repo,mutation_guard=allow_release,delivery=self.delivery)
+        self.record=self.workflow.submit('alice',{'change_type':'create','model':dict(model(),version=1),'reason':'test'})[0]
+        self.repo.fail_release_status='activated'
+        with self.assertRaises(PersistenceVerificationError):
+            self.workflow.decide(self.record,'approve','bob','reviewed',self.record['candidate_hash'])
+    def test_concurrent_reconciles_converge_on_one_activated_request(self):
+        def run(_index):
+            w=DetectionWorkflow(self.repo,mutation_guard=allow_release,delivery=self.delivery)
+            return w.reconcile(self.record['_key'],'operator')['release_status']
+        with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(run,[0,1]))
+        self.assertEqual(results,['activated','activated'])
+        self.assertEqual(self.delivery.activation_calls,1)
+        record=self.repo.get(self.record['_key'])
+        self.assertEqual((record['status'],record['decided_by'],record['decision_comment']),('approved','bob','reviewed'))
+        self.assertTrue(record['es_activation_verified'])
+        self.assertEqual({claim['phase'] for claim in self.repo.claims.values()},{'activated'})
+    def test_a_competing_decision_cannot_overtake_the_recovered_one(self):
+        record=self.repo.get(self.record['_key'])
+        with self.assertRaises(TransitionError):
+            self.workflow.decide(record,'approve','carol','me too',record['candidate_hash'])
+        recovered=self.workflow.reconcile(self.record['_key'],'operator')
+        self.assertEqual((recovered['decided_by'],recovered['release_status']),('bob','activated'))
+        self.assertEqual(self.delivery.activation_calls,1)
 
 if __name__=='__main__':unittest.main()
