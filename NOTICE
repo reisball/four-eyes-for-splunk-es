@@ -8,6 +8,13 @@ are trademarks of Splunk LLC. No affiliation, endorsement or vendor support is
 implied. Splunk software and an appropriate Splunk/ES license are required and
 are not included in this distribution.
 
+This distribution bundles the Splunk Enterprise SDK for Python (splunklib)
+version 2.1.1, Copyright 2011-2024 Splunk, Inc., obtained from
+https://github.com/splunk/splunk-sdk-python and licensed under the Apache
+License, Version 2.0. The copy in lib/splunklib is unmodified; its license text
+is shipped as lib/LICENSE-splunk-sdk-python.txt. Version 2 of the custom search
+command protocol requires this library and the Splunk platform does not ship it.
+
 The internal detection model was informed by the publicly available
 splunk/security_content project (Apache-2.0), reference commit
 a02c60b2c7f132dda85c7e65b898317d1e9b97a9. This reference is not a claim that the

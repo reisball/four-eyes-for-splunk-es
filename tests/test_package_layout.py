@@ -9,6 +9,8 @@ import tempfile
 import unittest
 
 ROOT=pathlib.Path(__file__).parents[1]; APP=ROOT/"app"/"four_eyes_for_splunk_es"
+# Content digest of the unmodified vendored splunklib 2.1.1 tree; see docs/PROVENANCE.md.
+VENDORED_SPLUNKLIB_SHA256="48a9d1b298f939afa5baa47d81d3df19b9d77fd9b6f34e5f1a8bbf815c75905f"
 
 class PackageLayoutTests(unittest.TestCase):
     def test_required_dac_runtime_files_exist_and_obsolete_es_files_do_not(self):
@@ -55,12 +57,27 @@ class PackageLayoutTests(unittest.TestCase):
                 packaged=sorted(member.name.removeprefix("four_eyes_for_splunk_es/") for member in archive.getmembers() if member.isfile())
         source=sorted(path.relative_to(APP).as_posix() for path in APP.rglob("*") if path.is_file())
         self.assertEqual(packaged,source)
+        self.assertIn("lib/splunklib/searchcommands/search_command.py",packaged)
         cache=APP/"bin/__pycache__/forbidden.pyc";cache.parent.mkdir(exist_ok=True);cache.write_bytes(b"cache")
         try:
             result=subprocess.run(["python3",str(builder),"--output",str(ROOT/"dist/ignored.spl")],cwd=ROOT,text=True,capture_output=True)
             self.assertNotEqual(result.returncode,0);self.assertIn("not packageable",result.stderr)
         finally:
             cache.unlink();cache.parent.rmdir()
+
+    def test_vendored_splunk_sdk_is_isolated_in_lib_and_declares_its_origin(self):
+        # Protocol v2 needs splunklib and the platform does not ship it; bin/ stays first-party.
+        self.assertEqual(sorted(p.name for p in (APP/"lib").iterdir()),["LICENSE-splunk-sdk-python.txt","splunklib"])
+        self.assertIn("Apache License",(APP/"lib/LICENSE-splunk-sdk-python.txt").read_text())
+        self.assertIn("__version_info__ = (2, 1, 1)",(APP/"lib/splunklib/__init__.py").read_text())
+        self.assertEqual([p.name for p in (APP/"bin").iterdir() if not p.name.startswith("four_eyes_")],[])
+        self.assertEqual({path.relative_to(APP/"lib").parts[0] for path in (APP/"lib").rglob("*.py")},{"splunklib"})
+        digest=hashlib.sha256()
+        for path in sorted((APP/"lib/splunklib").rglob("*")):
+            if path.is_file():
+                digest.update(path.relative_to(APP).as_posix().encode());digest.update(b"\0");digest.update(path.read_bytes())
+        self.assertEqual(digest.hexdigest(),VENDORED_SPLUNKLIB_SHA256)
+        self.assertIn(VENDORED_SPLUNKLIB_SHA256,(ROOT/"docs/PROVENANCE.md").read_text())
 
     def test_content_app_bootstrap_is_minimal_and_deterministic(self):
         builder=ROOT/"scripts/build_content_app_bootstrap.py"
