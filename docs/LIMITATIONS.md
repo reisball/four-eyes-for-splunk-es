@@ -6,10 +6,15 @@ Four Eyes for Splunk ES is an experiment for isolated test environments, **not a
 production application**. There is no production-readiness claim or compatibility
 guarantee for an arbitrary Splunk/ES upgrade.
 
-Versioned editor and activation endpoints belong to internal ES components
-(`SA-Detections` and `SA-ContentVersioning`), not a public vendor-versioned API
-contract. This is the current implementation; we are awaiting official API
-publication and intend to adopt published interfaces when available. No vendor
+ES detection versioning and editing is the one deliberate exception to using
+documented interfaces. The versioned editor endpoints belong to `SA-Detections`,
+the versioning and activation endpoints to `SA-ContentVersioning`; both are
+internal ES components, not a public vendor-versioned API contract. The exception
+covers checking versioning state and enrolled apps, reading versioned detection
+content and version metadata, writing a new or updated inactive version, and
+activating the approved version. Every other Splunk or ES endpoint the app calls
+is a documented one. This is the current implementation; we are awaiting official
+API publication and intend to adopt published interfaces when available. No vendor
 publication schedule is assumed. Evaluate each intended target version. Splunk Cloud, search-head
 clustering and hosted certification are not qualified.
 
