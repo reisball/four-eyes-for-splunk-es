@@ -42,7 +42,7 @@
       "type": "ds.search",
       "name": "Visible search macros",
       "options": {
-        "query": "| rest /servicesNS/-/-/admin/macros count=0\n| eval macro_name=replace(title, \"\\\\([0-9]+\\\\)$\", \"\"), macro_app='eai:acl.app'\n| where (isnull(args) OR args=\"\") AND NOT macro_app IN (\"DA-ESS-ContentUpdate\", \"DA-ESS-UEBAContent\") AND (like(lower(macro_name), \"%auth%\") OR like(lower(macro_name), \"%admin%\") OR like(lower(macro_name), \"%identity%\") OR like(lower(macro_name), \"%windows%\") OR macro_app=\"four_eyes_for_splunk_es\")\n| dedup macro_name\n| sort 0 macro_name\n| table macro_name macro_app definition"
+        "query": "| rest /servicesNS/-/-/configs/conf-macros count=0\n| eval macro_name=replace(title, \"\\\\([0-9]+\\\\)$\", \"\"), macro_app='eai:acl.app'\n| where (isnull(args) OR args=\"\") AND NOT macro_app IN (\"DA-ESS-ContentUpdate\", \"DA-ESS-UEBAContent\") AND (like(lower(macro_name), \"%auth%\") OR like(lower(macro_name), \"%admin%\") OR like(lower(macro_name), \"%identity%\") OR like(lower(macro_name), \"%windows%\") OR macro_app=\"four_eyes_for_splunk_es\")\n| dedup macro_name\n| sort 0 macro_name\n| table macro_name macro_app definition"
       }
     },
     "ds_lookups": {
