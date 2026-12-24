@@ -26,6 +26,22 @@ server-side handler uses the Splunk system context for bounded KV and ES operati
 after those checks. Do not grant human workflow roles native ES mutation,
 app-installation or private KV-write privileges.
 
+The four `four_eyes_*` capabilities are not the only way to hold a permission.
+An identity with `admin_all_objects` is treated as holding all four — view,
+submit, decide and operate — regardless of what `authorize.conf` grants it. That
+covers `admin` and `sc_admin`, and equally any custom role carrying that
+capability, which `authorize.conf` never names. Such an identity is therefore
+silently both an author and a reviewer.
+
+This is **not** a four-eyes bypass. Separation is enforced on the identity, not
+on the capability: a request is refused when the deciding identity matches its
+proposer, both when the decision token is issued and again when the decision is
+validated, so a single account cannot approve its own candidate however
+privileged it is. What it does mean is that an operator auditing only for
+`four_eyes_*` will not see every identity that can submit and decide. Review
+`admin_all_objects` holders as part of role assignment, and keep author and
+reviewer separate as distinct accounts rather than relying on capability grants.
+
 This is **not** an instance-wide activation guard. Administrators, host operators,
 deployers and privileged native/API/configuration paths remain outside its boundary.
 Git/CI approval and general Detection-as-Code delivery are not implemented
@@ -38,6 +54,15 @@ Apply suitable search-job/audit visibility and retention controls.
 
 The gate defaults open for otherwise valid independent approvals. Operators can
 explicitly disable it; a disable persists across app/contract changes.
+
+An explicit *enable* is not symmetric with that. It writes a time-limited
+acknowledgement that expires 24 hours after it is recorded, after which the gate
+reports `default_enabled` again with `acknowledgement_expired` as the reason it
+fell back. Nothing is blocked by that expiry, because the default is open
+anyway; what is lost is the recorded acknowledgement, with the operator and the
+evidence reference behind it. Re-confirm against the current fingerprint if the
+evaluation needs a standing acknowledgement, or disable the gate explicitly if
+activation must stay blocked, since only a disable persists.
 
 Action tokens and gate acknowledgements bind to an app-version/model contract
 fingerprint. Upgrades can invalidate tokens and revert old acknowledgements to the
@@ -99,3 +124,35 @@ Candidate or active-base drift causes refusal. Renaming and removing detections
 are unsupported workflow operations. To restore older content through the app,
 create a higher detection version containing the desired semantics and review it
 independently. Native rollback remains a separate operator-controlled ES action.
+
+## Documented bounds
+
+The app refuses rather than truncates. Every limit below is a hard refusal in
+the shipped code, enforced server-side; the dashboards check some of them first
+only so the message arrives sooner. They are listed here so an evaluation can
+size its test content and recognise a refusal as a bound rather than a fault.
+
+| Bound | Value | Applies to |
+| --- | --- | --- |
+| Workflow artifact | 8 MiB | A staged request artifact; a larger one is refused outright |
+| Action envelope | 8 MiB of UTF-8 | One dashboard action including the base model, checked in the browser and again server-side |
+| Collection inventory | 200,000 records | Any one KV collection the app reads as a whole |
+| Change reason | 2,000 characters | The reason on a submission and on a search draft |
+| Search definition | 50,000 characters | The SPL of a detection candidate |
+| Macros and lookups | 50 entries each | The declared dependencies of one candidate |
+| Claim generations | 64 | Successive superseded claims on one request |
+| Version metadata | 20 versions | The most recent ES versions read when resolving a detection |
+| Evidence reference | 512 characters | `evidence_reference` on `POST /gate/enable` |
+| Action response | 120 seconds | The browser stops waiting; the outcome is then unknown, not failed |
+
+The collection bound is the one with a consequence beyond refusal. Reading a
+collection is paged explicitly, and an inventory that exceeds 200,000 records is
+refused rather than answered from a truncated read — a partial ledger reported
+as complete would be worse than no answer. An evaluation that grows a collection
+that far should prune its test data or start from a clean collection; the app
+has no pruning of its own except the nonce retention described in
+[Installation](INSTALL.md#action-token-retention).
+
+Two further bounds are documented where they belong: action tokens expire after
+5 minutes and their records are kept 60 minutes, and a gate acknowledgement
+expires after 24 hours.

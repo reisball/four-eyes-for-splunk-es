@@ -49,9 +49,16 @@ require `four_eyes_operator`, not just general app access. The gate defaults ope
 explicit disable persists across app/contract changes. It blocks app-driven
 approval activation, not inactive staging, rejection or privileged native ES writes.
 
+The system log panels read the app's own log from `index=_internal`, so an
+identity without read access to that index sees an empty log on an otherwise
+working view. The gate panels do not depend on it.
+
 If activation is unverified, do not submit a different candidate or delete claims
 to force progress. Reconciliation must inspect and, where allowed, retry only the
-same bound version. See [Limitations and recovery](LIMITATIONS.md).
+same bound version. It is not a dashboard control: it runs only through
+`POST /reconcile`, described in
+[Installation](INSTALL.md#5-verify-readiness-and-choose-gate-policy). See
+[Limitations and recovery](LIMITATIONS.md).
 
 ## End an evaluation safely
 

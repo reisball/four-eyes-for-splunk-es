@@ -13,6 +13,22 @@ find app/four_eyes_for_splunk_es/appserver/static scripts tests -type f \( -name
 git diff --check
 ```
 
+`PYTHONDONTWRITEBYTECODE=1` is required, not a preference, and CI sets it for the
+same reason. The tests import the shipped `bin/` modules, which without it leaves
+a `__pycache__` directory inside the app tree; the deterministic packaging test
+and the vendored-SDK layout test both refuse to see one, so the suite fails with
+two failures in `tests/test_package_layout.py` that have nothing to do with the
+change under test. The variable only prevents new caches. If a cache is already
+there — from an earlier run, an editor or a tool — remove it by hand before
+believing the result:
+
+```sh
+find app/four_eyes_for_splunk_es -name '__pycache__' -type d
+```
+
+Inspect what it lists, then remove those directories. Nothing shipped is ever
+named `__pycache__`, but check before deleting rather than removing by pattern.
+
 These are synthetic local tests, not installed ES qualification. Optional browser
 harnesses require separately available browser tooling and must use disposable
 synthetic fixtures, not a live/personal browser session. AppInspect is a separate
@@ -67,6 +83,39 @@ inputs, and no unchanged detection is copied into another request.
 - `app/four_eyes_for_splunk_es/appserver/static/`: Studio visualizations.
 - `scripts/`: package builders, editor sources and auxiliary tools.
 - `tests/`: synthetic Python/Node regressions and browser fixtures.
+
+## Updating the vendored SDK
+
+`lib/splunklib` is an unmodified copy of a published `splunk-sdk` source
+distribution. It is pinned in five places, and the suite fails until all five
+agree, so change them in one commit:
+
+1. `app/four_eyes_for_splunk_es/lib/splunklib/` — the tree itself, replaced
+   wholesale. Never patch it in place: a local edit is exactly what the pinned
+   digest exists to catch, and a modified copy would make the NOTICE false.
+2. `tests/test_package_layout.py`, `VENDORED_SPLUNKLIB_SHA256` — the digest of
+   the new tree, and the `__version_info__` tuple asserted in the same test.
+3. `docs/PROVENANCE.md` — the version, the sha256 of the downloaded source
+   distribution and the tree digest. The test asserts the tree digest appears
+   here, so a stale entry fails the suite rather than going unnoticed.
+4. `NOTICE` and `app/four_eyes_for_splunk_es/NOTICE` — the version in the
+   attribution paragraph, in both files, which are kept identical.
+5. `app/four_eyes_for_splunk_es/lib/LICENSE-splunk-sdk-python.txt` — refresh it
+   if the upstream license text changed. The source distribution does not
+   contain a license file, so this copy is taken from the project repository at
+   the matching tag.
+
+The procedure: download the source distribution for the new version, record its
+sha256, unpack it, and replace `lib/splunklib` with the `splunklib` package from
+it, unmodified and with nothing else from the distribution. Confirm the copy is
+identical to the unpacked source (`diff -r`) before computing anything. Then run
+the suite: the vendored-SDK test fails against the old pin and reports the digest
+it computed, which is the value to record. Downloading and verifying the
+distribution against its published digest is a network step and belongs outside
+the offline checks.
+
+Keep `bin/` first-party. The layout test refuses any file under `bin/` that is
+not named `four_eyes_*` and any package under `lib/` other than `splunklib`.
 
 ## Browser asset identities
 
