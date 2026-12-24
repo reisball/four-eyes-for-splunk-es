@@ -1,5 +1,6 @@
 """Splunk KV persistence and public Detection-as-Code release-gate plumbing."""
 
+import datetime as dt
 import json
 import re
 from urllib.parse import quote
@@ -26,6 +27,8 @@ REQUIRED_COLLECTIONS = (
     CONTROL,
     DRAFTS,
 )
+NONCE_TTL_MINUTES = 5
+NONCE_RETENTION_MINUTES = 60
 
 
 class KVStorePreflightError(RuntimeError):
@@ -45,6 +48,21 @@ class KVStorePreflightError(RuntimeError):
 def kv_uri(collection, key=None):
     uri = "/servicesNS/nobody/%s/storage/collections/data/%s" % (APP, collection)
     return uri if key is None else "%s/%s" % (uri, quote(key, safe=""))
+
+
+def nonce_prune_cutoff(now):
+    """Return the retention boundary for action nonces as a fixed-width UTC expiry.
+
+    A nonce record may be deleted only once its own recorded expiry is older than
+    this boundary, so every record is kept for its full lifetime plus
+    ``NONCE_RETENTION_MINUTES`` of post-expiry evidence.
+    """
+    cutoff = now.astimezone(dt.timezone.utc) - dt.timedelta(minutes=NONCE_RETENTION_MINUTES)
+    return cutoff.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def expired_nonce_query(cutoff):
+    return json.dumps({"expires_at": {"$lt": str(cutoff)}})
 
 
 def kv_config_uri(collection=None):
@@ -152,6 +170,19 @@ class SplunkKVRepository:
     def update(self, record): self._update(REQUESTS, record)
     def put_nonce(self, record): self._create(NONCES, record)
     def update_nonce(self, record): self._update(NONCES, record)
+    def prune_nonces(self, cutoff):
+        """Delete nonce records whose recorded expiry is strictly older than cutoff.
+
+        Only the nonce collection is addressed; the consumption claims and audit
+        events that evidence a decision live in their own collections and are
+        never touched.  The comparison is lexicographic over the fixed-width UTC
+        expiry written by the controller, so a record that carries no expiry at
+        all never matches and is retained.
+        """
+        splunk_rest.simpleRequest(
+            kv_uri(NONCES), sessionKey=self.session_key, method="DELETE",
+            getargs={"query": expired_nonce_query(cutoff)}, raiseAllErrors=True,
+        )
     def get_draft_optional(self, key): return self.get_collection_optional(DRAFTS, key)
     def put_draft(self, record):
         if self.get_draft_optional(record.get("_key")) is None: self._create(DRAFTS, record)
