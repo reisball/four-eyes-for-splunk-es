@@ -87,8 +87,10 @@
         root.querySelector(".state").textContent = status;
     }
     function receive(next) {
-        var row = firstRow(next) || {};
-        state.row = row;
+        var row = firstRow(next);
+        state.row = row || {};
+        // Without a selection row a mount knows nothing yet and must decide nothing.
+        if (!row) { render(); return; }
         if (row.change_type !== "update") {
             if (clean(row.bound_base_request_id)) clearBinding();
             state.lastSignature = "create";
@@ -102,7 +104,11 @@
             return;
         }
         var signature = clean(row.base_request_id) + ":" + clean(row.base_candidate_hash);
-        if (clean(row.bound_base_request_id) !== clean(row.base_request_id) || state.lastSignature !== signature) {
+        var bound = !!clean(row.bound_base_request_id) && clean(row.bound_base_request_id) === clean(row.base_request_id);
+        // The server binding of this selection survived from an earlier mount. Adopt it
+        // instead of replacing edited fields and editor state with the original base.
+        if (bound && !state.lastSignature) state.lastSignature = signature;
+        if (!bound || state.lastSignature !== signature) {
             try {
                 var payload = importPayload(row.candidate_model);
                 payload.bound_base_request_id = clean(row.base_request_id);
