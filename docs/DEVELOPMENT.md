@@ -59,6 +59,9 @@ inputs, and no unchanged detection is copied into another request.
 
 - `app/four_eyes_for_splunk_es/bin/`: model validation, workflow, claims, gate,
   native ES delivery and authenticated REST/search-command transport.
+- `app/four_eyes_for_splunk_es/lib/`: the vendored Splunk Enterprise SDK for Python,
+  which version 2 of the custom search command protocol needs; see
+  [docs/PROVENANCE.md](PROVENANCE.md). Keep it unmodified and keep `bin/` first-party.
 - `app/four_eyes_for_splunk_es/default/`: configuration, roles and Studio views.
 - `app/four_eyes_for_splunk_es/metadata/`: object and collection ACLs.
 - `app/four_eyes_for_splunk_es/appserver/static/`: Studio visualizations.
