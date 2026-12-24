@@ -211,6 +211,18 @@ class ControllerIntegrationTests(unittest.TestCase):
         self.assertFalse(issued['can_decide']);self.assertFalse(issued['decision_token'])
         self.assertIn('operator reconciliation',issued['review']['decision_error'])
 
+    def test_active_content_incident_is_never_presented_as_a_refusal(self):
+        self.repo=Repository();self.delivery=FakeDelivery()
+        self.w=DetectionWorkflow(self.repo,mutation_guard=self.gate.require,delivery=self.delivery)
+        self.record=self.w.submit('alice',{'change_type':'create','model':dict(model(),version=1),'reason':'review'})[0]
+        incident=dict(self.record,status='stale',release_status='active_content_unverified')
+        self.repo.update(incident);self.record=incident;self.gate.enabled=True
+        self.delivery.active=True
+        issued=self.issue()
+        self.assertFalse(issued['can_decide']);self.assertFalse(issued['decision_token'])
+        self.assertIn('could not be verified',issued['review']['decision_error'])
+        self.assertIn('operator investigation',issued['review']['decision_error'])
+
 
     def test_studio_command_preserves_actor_binding_expiry_and_at_most_once(self):
         import base64, hashlib

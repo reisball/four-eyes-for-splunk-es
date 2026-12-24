@@ -47,6 +47,13 @@ was inconclusive. Operator reconciliation observes the same approved version and
 may retry only its bound activation. It is a write, not a passive check. Do not
 blindly repeat writes, remove claims or declare success from page reachability.
 
+`active_content_unverified` means ES accepted activation and the reviewed version
+is running, but its content did not match the approved candidate on read-back.
+The detection is active, not safely inactive, and nobody approved what it runs.
+Reconciliation only observes this state: it never activates or rolls back, and it
+completes the request with the original decision attribution only after the exact
+approved content is verified active. Investigate the native version first.
+
 Claims fail closed rather than being automatically leased/deleted. Investigate
 ambiguous KV writes or interruptions against authoritative request and native ES
 state. ES/DLX calls can time out after a partial operation; a timeout does not mean

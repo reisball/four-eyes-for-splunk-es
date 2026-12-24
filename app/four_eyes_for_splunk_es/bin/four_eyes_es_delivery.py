@@ -49,6 +49,14 @@ class ESDeliveryUnavailable(ESDeliveryError):
     """The ES API could not provide a trustworthy answer."""
 
 
+class ESPostActivationConflict(ESDeliveryError):
+    """ES accepted activation, but the running content could not be verified.
+
+    Raised only after the native activation request, so the reviewed version may
+    already be running. It is never a pre-activation refusal.
+    """
+
+
 def _json(value):
     if isinstance(value, (dict, list)):
         return value
@@ -558,20 +566,25 @@ class SplunkESVersionDelivery:
                 "version": record["es_version"],
             },
         )
-        active_metadata, active_state = self._version_state(stanza)
-        active = self._editor_content(record["es_detection_id"], record["es_version"], stanza)
-        saved_active = self._saved_search(stanza)
-        expected = parse_savedsearch_fields(candidate["model"])
-        if not active_state or _boolean(saved_active.get("disabled")):
-            raise ESDeliveryUnavailable("ES accepted activation but the saved search is still disabled.")
-        if (
-            str(active_metadata.get("version") or "") != record["es_version"]
-            or str(active_metadata.get("detection_id") or "") != record["es_detection_id"]
-            or str(active_metadata.get("version_hash") or "") != record["es_version_hash"]
-        ):
-            raise ESDeliveryUnavailable("ES accepted activation but a different version is active.")
-        if managed_hash(active, expected) != record["es_staged_content_hash"]:
-            raise ESDeliveryConflict("The activated ES content differs from the reviewed candidate.")
+        try:
+            active_metadata, active_state = self._version_state(stanza)
+            active = self._editor_content(record["es_detection_id"], record["es_version"], stanza)
+            saved_active = self._saved_search(stanza)
+            expected = parse_savedsearch_fields(candidate["model"])
+            if not active_state or _boolean(saved_active.get("disabled")):
+                raise ESDeliveryUnavailable("ES accepted activation but the saved search is still disabled.")
+            if (
+                str(active_metadata.get("version") or "") != record["es_version"]
+                or str(active_metadata.get("detection_id") or "") != record["es_detection_id"]
+                or str(active_metadata.get("version_hash") or "") != record["es_version_hash"]
+            ):
+                raise ESDeliveryUnavailable("ES accepted activation but a different version is active.")
+            if managed_hash(active, expected) != record["es_staged_content_hash"]:
+                raise ESDeliveryConflict("The activated ES content differs from the reviewed candidate.")
+        except ESDeliveryConflict as exc:
+            raise ESPostActivationConflict(
+                "ES accepted activation but the running content could not be verified: %s" % exc
+            ) from exc
         return {
             "es_active_version": record["es_version"],
             "es_activation_verified": True,
