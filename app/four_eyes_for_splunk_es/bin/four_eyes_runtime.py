@@ -29,6 +29,8 @@ REQUIRED_COLLECTIONS = (
 )
 NONCE_TTL_MINUTES = 5
 NONCE_RETENTION_MINUTES = 60
+KV_PAGE_SIZE = 1000
+MAX_COLLECTION_RECORDS = 200000
 
 
 class KVStorePreflightError(RuntimeError):
@@ -171,11 +173,25 @@ class SplunkKVRepository:
         """List the request queue, optionally narrowed to one deterministic key."""
         return self.list_collection(REQUESTS, query={"_key": str(key)} if key else None)
     def list_collection(self, collection, query=None):
-        getargs = {"query": json.dumps(query, ensure_ascii=True)} if query else None
-        _response, body = splunk_rest.simpleRequest(kv_uri(collection), sessionKey=self.session_key, method="GET", getargs=getargs, raiseAllErrors=True)
-        value = json.loads(body)
-        if not isinstance(value, list): raise ValueError("KV Store collection response is not an array.")
-        return value
+        """Read a collection as explicit key-ordered pages.
+
+        An implicit server-side result cap would silently answer part of the
+        ledger as if it were all of it, so every page is requested with its own
+        limit and offset and the inventory is refused once it exceeds the
+        documented bound rather than completed from a truncated read.
+        """
+        records, skip = [], 0
+        while True:
+            getargs = {"limit": str(KV_PAGE_SIZE), "skip": str(skip), "sort": "_key"}
+            if query: getargs["query"] = json.dumps(query, ensure_ascii=True)
+            _response, body = splunk_rest.simpleRequest(kv_uri(collection), sessionKey=self.session_key, method="GET", getargs=getargs, raiseAllErrors=True)
+            page = json.loads(body)
+            if not isinstance(page, list): raise ValueError("KV Store collection response is not an array.")
+            records.extend(page)
+            if len(page) < KV_PAGE_SIZE: return records
+            skip += len(page)
+            if skip > MAX_COLLECTION_RECORDS:
+                raise ValueError("KV Store collection %s exceeds the readable inventory bound." % collection)
     def create(self, record): self._create(REQUESTS, record)
     def update(self, record): self._update(REQUESTS, record)
     def put_nonce(self, record): self._create(NONCES, record)

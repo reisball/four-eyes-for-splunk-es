@@ -151,6 +151,9 @@ class FakeKVStore:
             copy.deepcopy(record) for record in records.values()
             if _matches(record, query)
         ]
+        if getargs.get("sort") == "_key":
+            listed.sort(key=lambda record: str(record.get("_key") or ""))
+        listed = listed[int(getargs.get("skip") or 0):]
         limit = getargs.get("limit")
         return listed[:int(limit)] if limit else listed
 

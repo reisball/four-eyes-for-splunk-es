@@ -180,19 +180,16 @@ def _verify_current_versions(candidates, active_verifier):
     records carry, so native reads stay bounded by the number of detections
     instead of growing with every approved revision ever recorded.
     """
-    if active_verifier is None:
-        for _ledger_key, item, _record, _model in candidates.values():
-            item["active_check"] = "ledger"
-            item["version_state"] = "active"
-            item["eligible_for_submit"] = "true"
-        return
     for _ledger_key, item, record, model in candidates.values():
-        try:
-            active_current = bool(active_verifier(record, model))
-            item["active_check"] = "verified"
-        except Exception:
-            active_current = False
-            item["active_check"] = "unavailable"
+        if active_verifier is None:
+            active_current = True
+        else:
+            try:
+                active_current = bool(active_verifier(record, model))
+                item["active_check"] = "verified"
+            except Exception:
+                active_current = False
+                item["active_check"] = "unavailable"
         if active_current:
             item["version_state"] = "active"
             item["eligible_for_submit"] = "true"
@@ -247,7 +244,7 @@ def builder_context(repository, actor, active_verifier=None):
             candidates[detection_id] = (ledger_key, item, record, model)
     _verify_current_versions(candidates, active_verifier)
     latest = {}
-    for item, record, _model, ledger_activated in versions:
+    for item, _record, _model, ledger_activated in versions:
         sort_key = (
             1 if item["eligible_for_submit"] == "true" else 0,
             1 if ledger_activated else 0,
