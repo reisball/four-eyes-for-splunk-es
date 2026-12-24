@@ -151,6 +151,27 @@ An explicit disable persists across app/contract changes. The gate controls only
 app-driven activation, not native/admin writes. See [Usage](USAGE.md) for a first
 separate-identity evaluation, and [Limitations](LIMITATIONS.md) before recovery.
 
+## Action-token retention
+
+`four_eyes_nonces` holds the short-lived one-time tokens that bind a dashboard
+action to a signed-in identity. Each token expires 5 minutes after it is issued,
+and its record is kept for a further 60 minutes of post-expiry evidence. When the
+app issues new tokens, it first deletes the nonce records whose own expiry is
+older than that retention boundary, so the collection stays bounded by the tokens
+minted during one retention window instead of growing with every dashboard
+refresh. No scheduled search and no additional endpoint is involved; pruning
+happens on the authenticated token route the app already uses.
+
+Pruning never removes decision evidence. A spent token is recorded by a
+create-once claim in `four_eyes_claims` and by the audit events in
+`four_eyes_events`; those collections are never pruned, and the claim — not the
+nonce record — is what makes a token unusable a second time. A token whose record
+has been retired is rejected like an expired one.
+
+Read-only views (overview, operations, system status) refresh through the same
+carrier route in a status-only mode that reports the gate and never mints a
+token, so repeated status loads add no records at all.
+
 ## Existing evaluation installations
 
 Back up previous evaluation apps, configuration, ACLs, KV data and ES detection

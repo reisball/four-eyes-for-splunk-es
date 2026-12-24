@@ -23,6 +23,7 @@ from four_eyes_runtime import (
     SplunkKVRepository,
     build_es_delivery,
     build_release_gate,
+    http_status,
     public_record,
 )
 from four_eyes_workflow import DetectionWorkflow
@@ -128,7 +129,13 @@ class FourEyesActionRestHandler(PersistentServerConnectionApplication):
             component="action_rest", operation_id=operation_id, actor=authenticated_actor,
             operation=operation, outcome="ready", app_version=APP_VERSION,
         )
-        nonce = repository.get(nonce_key, NONCES)
+        nonce = self._nonce_or_none(repository, nonce_key)
+        if nonce is None:
+            return self._response(409, {
+                "ok": False,
+                "error": "The action token is unknown or no longer retained; reload the dashboard.",
+                "error_code": "action_token_unknown",
+            })
         if nonce.get("operation") != operation:
             return self._response(409, {"ok": False, "error": "The action token is not bound to this operation."})
         if parse_time(nonce.get("expires_at")) <= dt.datetime.now(dt.timezone.utc):
@@ -319,6 +326,21 @@ class FourEyesActionRestHandler(PersistentServerConnectionApplication):
             duration_ms=round((time.monotonic() - started) * 1000), app_version=APP_VERSION,
         )
         return result
+
+    @staticmethod
+    def _nonce_or_none(repository, nonce_key):
+        """Read the nonce record, treating an absent one as an unusable token.
+
+        A record retired after its retention window is gone, never spendable, so
+        the caller rejects it like an expired token.  Any other transport failure
+        still surfaces instead of being reported as a retired token.
+        """
+        try:
+            return repository.get(nonce_key, NONCES)
+        except Exception as error:
+            if http_status(error) == 404:
+                return None
+            raise
 
     @staticmethod
     def _claim_nonce(repository, nonce_key, nonce, operation):

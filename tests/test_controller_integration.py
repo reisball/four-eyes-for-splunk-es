@@ -23,8 +23,12 @@ from test_workflow import FakeDelivery, FakeRepository
 from test_dac import model
 
 class Repository(FakeRepository):
-    def __init__(self):super().__init__();self.nonces={};self.drafts={};self.hide_request_readback=False;self.hide_request_queue=False
+    def __init__(self):super().__init__();self.nonces={};self.drafts={};self.pruned=[];self.hide_request_readback=False;self.hide_request_queue=False
     def ensure_collections(self):return {'ok':True,'ready':[],'created':[]}
+    def prune_nonces(self,cutoff):
+        self.pruned.append(cutoff)
+        for key,value in list(self.nonces.items()):
+            if 'expires_at' in value and value['expires_at']<cutoff:del self.nonces[key]
     def put_nonce(self,value):self.nonces[value['_key']]=copy.deepcopy(value)
     def update_nonce(self,value):self.nonces[value['_key']]=copy.deepcopy(value)
     def get(self,key,collection=None):

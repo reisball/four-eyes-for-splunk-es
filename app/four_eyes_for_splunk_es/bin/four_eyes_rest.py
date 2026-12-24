@@ -25,12 +25,15 @@ from four_eyes_rbac import (
     permission_context,
 )
 from four_eyes_runtime import (
+    NONCE_TTL_MINUTES,
+    NONCES,
     REQUIRED_COLLECTIONS,
     KVStorePreflightError,
     SplunkKVRepository,
     build_es_delivery,
     build_release_gate,
     display_definition,
+    nonce_prune_cutoff,
     public_record,
 )
 from four_eyes_workflow import DetectionWorkflow
@@ -168,7 +171,11 @@ class FourEyesRestHandler(PersistentServerConnectionApplication):
             return self._response(405, {"ok": False, "error": "Method not allowed for the gate endpoint."})
 
         if method == "POST" and path == "/carrier":
-            return self._issue_carrier_tokens(repository, gate, context)
+            return self._issue_carrier_tokens(
+                repository, gate, context,
+                status_only=str(payload.get("mode") or "").strip().casefold() == "status",
+                operation_id=operation_id,
+            )
         if method == "POST" and path == "/builder/context":
             if not context["can_submit"]:
                 return self._response(403, {"ok": False, "error": "Capability %s is required." % SUBMIT_CAPABILITY})
@@ -199,19 +206,22 @@ class FourEyesRestHandler(PersistentServerConnectionApplication):
             return self._response(200, {"ok": True, "created": created, "request": public_record(record)})
         return self._response(404, {"ok": False, "error": "Unknown workflow endpoint."})
 
-    def _issue_carrier_tokens(self, repository, gate, context):
+    def _issue_carrier_tokens(self, repository, gate, context, status_only=False, operation_id=""):
         actor = context["actor"]
         gate_state = gate.status()
         submit = ("", {"expires_at": ""})
         builder_submit = ("", {"expires_at": ""})
         draft = ("", {"expires_at": ""})
-        if context["can_submit"]:
-            submit = self._new_nonce(repository, actor, "submit")
-            builder_submit = self._new_nonce(repository, actor, "builder_submit")
-            draft = self._new_nonce(repository, actor, "draft")
+        if not status_only:
+            if context["can_submit"]:
+                self._prune_nonces(repository, actor, operation_id)
+                submit = self._new_nonce(repository, actor, "submit")
+                builder_submit = self._new_nonce(repository, actor, "builder_submit")
+                draft = self._new_nonce(repository, actor, "draft")
         return self._response(200, {
             "ok": True,
             "actor": actor,
+            "minted": not status_only,
             "submit_token": submit[0],
             "builder_submit_token": builder_submit[0],
             "draft_token": draft[0],
@@ -258,6 +268,7 @@ class FourEyesRestHandler(PersistentServerConnectionApplication):
             return self._response(409, {"ok": False, "error": "The immutable candidate artifact is corrupt or incomplete."})
         if gate_state.get("enabled") is not True:
             review["decision_error"] = "Activation blocked: the local Four Eyes gate is closed (%s)." % gate_state.get("reason", "unknown")
+        self._prune_nonces(repository, actor, str(payload.get("operation_id") or ""))
         token, nonce = self._new_nonce(
             repository, actor, "decide", request_id, candidate_hash,
             gate_fingerprint=gate_state.get("fingerprint", "") if gate_state.get("enabled") else "",
@@ -279,6 +290,32 @@ class FourEyesRestHandler(PersistentServerConnectionApplication):
             "gate": gate or {},
         })
 
+    def _prune_nonces(self, repository, actor, operation_id=""):
+        """Retire nonce records that outlived the documented retention window.
+
+        Pruning runs only where nonces are created, so storage stays bounded by
+        the mints of one retention window.  The create-once consumption claim,
+        not the nonce record, decides whether a token was already spent, so a
+        failed prune must never fail an authorized token request.
+        """
+        try:
+            repository.prune_nonces(nonce_prune_cutoff(dt.datetime.now(dt.timezone.utc)))
+        except Exception as exc:
+            log_event(
+                self.logger, logging.WARNING, "nonces.prune_failed",
+                component="controller_rest", operation_id=operation_id, actor=actor,
+                collection=NONCES, outcome="skipped", result_code="nonce_prune_failed",
+                exception_type=type(exc).__name__, app_version=VERSION,
+            )
+            return False
+        log_event(
+            self.logger, logging.INFO, "nonces.pruned",
+            component="controller_rest", operation_id=operation_id, actor=actor,
+            collection=NONCES, outcome="success", result_code="nonces_pruned",
+            app_version=VERSION,
+        )
+        return True
+
     @staticmethod
     def _new_nonce(
         repository, actor, operation, request_id="", candidate_hash="",
@@ -295,7 +332,7 @@ class FourEyesRestHandler(PersistentServerConnectionApplication):
             "actor": actor,
             "gate_fingerprint": gate_fingerprint,
             "created_at": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-            "expires_at": (now + dt.timedelta(minutes=5)).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+            "expires_at": (now + dt.timedelta(minutes=NONCE_TTL_MINUTES)).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
             "consumed": False,
             "allowed_actions": allowed_actions or [],
         }
@@ -348,7 +385,10 @@ class FourEyesRestHandler(PersistentServerConnectionApplication):
         result_code = payload.get("error_code") or ("http_%s" % status_code if status_code >= 400 else "completed")
         gate = payload.get("gate") if isinstance(payload.get("gate"), dict) else {}
         if status_code < 400 and operation.endswith(" /carrier"):
-            event_name, result_code = "tokens.issued", "action_tokens_issued"
+            if payload.get("minted") is False:
+                event_name, result_code = "gate.status_read", "gate_status_read"
+            else:
+                event_name, result_code = "tokens.issued", "action_tokens_issued"
         elif status_code < 400 and operation.endswith(" /builder/context"):
             event_name, result_code = "builder.context_loaded", "builder_context_loaded"
         elif status_code < 400 and operation.endswith(" /gate/enable"):

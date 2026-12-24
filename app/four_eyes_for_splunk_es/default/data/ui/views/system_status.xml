@@ -120,7 +120,7 @@
       "type": "ds.search",
       "name": "Local gate status",
       "options": {
-        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$ | foureyescarrier | table workflow_actor release_gate_enabled gate_reason can_manage_release_gate workflow_error",
+        "query": "| makeresults | eval _four_eyes_refresh=$tok_refresh|s$, four_eyes_mode=\"status\" | foureyescarrier | table workflow_actor release_gate_enabled gate_reason can_manage_release_gate workflow_error",
         "queryParameters": {
           "earliest": "-1m",
           "latest": "now"

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Issue a session-bound submit token and local release-gate status."""
+"""Issue a session-bound submit token and local release-gate status.
+
+An input row carrying ``four_eyes_mode="status"`` requests the gate status only,
+so read-only views refresh without minting action tokens.
+"""
 
 import json
 
@@ -11,7 +15,11 @@ ENDPOINT = "/servicesNS/nobody/four_eyes_for_splunk_es/four_eyes_approval/carrie
 
 
 def main():
-    _results, _unused, settings = intersplunk.getOrganizedResults()
+    results, _unused, settings = intersplunk.getOrganizedResults()
+    status_only = any(
+        str(event.get("four_eyes_mode") or "").strip().casefold() == "status"
+        for event in results or []
+    )
     row = {
         "workflow_actor": "", "submit_token": "", "builder_submit_token": "", "draft_token": "", "expires_at": "",
         "workflow_error": "", "release_gate_enabled": "false",
@@ -24,7 +32,8 @@ def main():
     else:
         try:
             _response, body = splunk_rest.simpleRequest(
-                ENDPOINT, sessionKey=session_key, method="POST", jsonargs="{}",
+                ENDPOINT, sessionKey=session_key, method="POST",
+                jsonargs=json.dumps({"mode": "status" if status_only else "tokens"}),
                 raiseAllErrors=False,
             )
             response = json.loads(body)
