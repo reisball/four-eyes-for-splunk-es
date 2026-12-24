@@ -10,10 +10,9 @@ from unittest.mock import Mock
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / 'app/four_eyes_for_splunk_es/bin'))
-for name in ('splunk', 'splunk.rest', 'splunk.Intersplunk'):
+for name in ('splunk', 'splunk.rest'):
     sys.modules.setdefault(name, types.ModuleType(name))
 sys.modules['splunk'].rest = sys.modules['splunk.rest']
-sys.modules['splunk'].Intersplunk = sys.modules['splunk.Intersplunk']
 import four_eyes_action
 from four_eyes_dac import validate_model, DacValidationError
 from test_dac import model

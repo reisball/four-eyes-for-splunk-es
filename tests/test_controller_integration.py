@@ -8,11 +8,14 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-for name in ['splunk','splunk.rest','splunk.Intersplunk','splunk.persistconn','splunk.persistconn.application']:
+for name in ['splunk','splunk.rest','splunk.persistconn','splunk.persistconn.application']:
     sys.modules.setdefault(name,types.ModuleType(name))
 sys.modules['splunk.persistconn.application'].PersistentServerConnectionApplication=object
 sys.modules['splunk'].rest=sys.modules['splunk.rest']
-sys.modules['splunk'].Intersplunk=sys.modules['splunk.Intersplunk']
+
+def command_metadata(session_key='test-session',preview=False,finished=True):
+    """Stand in for the protocol v2 getinfo metadata splunkd sends."""
+    return types.SimpleNamespace(searchinfo=types.SimpleNamespace(session_key=session_key),preview=preview,finished=finished)
 import four_eyes_rest as rest
 import four_eyes_action_rest as action
 import four_eyes_carrier
@@ -108,8 +111,9 @@ class ControllerIntegrationTests(unittest.TestCase):
     def test_self_review_has_no_decision_token(self):
         self.actor='ALICE';issued=self.issue();self.assertFalse(issued['can_decide']);self.assertFalse(issued['decision_token'])
     def test_carrier_and_studio_projection_preserve_action_availability(self):
-        response=self.issue();results=[copy.deepcopy(self.record)];output=[]
-        with patch.object(four_eyes_nonce.intersplunk,'getOrganizedResults',return_value=(results,None,{'sessionKey':'test-session'}),create=True),patch.object(four_eyes_nonce.intersplunk,'outputResults',side_effect=lambda x:output.extend(x),create=True),patch.object(four_eyes_nonce.splunk_rest,'simpleRequest',return_value=({},json.dumps(response)),create=True):four_eyes_nonce.main()
+        response=self.issue();results=[copy.deepcopy(self.record)]
+        command=four_eyes_nonce.FourEyesNonce();command._metadata=command_metadata()
+        with patch.object(four_eyes_nonce.splunk_rest,'simpleRequest',return_value=({},json.dumps(response)),create=True):output=list(command.transform(iter(results)))
         self.assertEqual((output[0]['can_approve'],output[0]['can_reject']),('false','true'))
         self.assertEqual((output[0]['release_gate_enabled'],output[0]['gate_reason']),('false','not_enabled'))
         path=Path(__file__).parents[1]/'app/four_eyes_for_splunk_es/default/data/ui/views/approval_queue.xml'
@@ -130,10 +134,10 @@ class ControllerIntegrationTests(unittest.TestCase):
         self.assertEqual(operations,{'submit','builder_submit','draft'})
 
     def test_search_command_projects_structured_kv_health_error(self):
-        output=[]
         response={'ok':False,'error':'KV-Store-Collection four_eyes_nonces ist nicht verfügbar.','error_code':'kv_store_preflight_failed','collection':'four_eyes_nonces'}
-        with patch.object(four_eyes_carrier.intersplunk,'getOrganizedResults',return_value=([],None,{'sessionKey':'test-session'}),create=True),patch.object(four_eyes_carrier.intersplunk,'outputResults',side_effect=lambda rows:output.extend(rows),create=True),patch.object(four_eyes_carrier.splunk_rest,'simpleRequest',return_value=({},json.dumps(response)),create=True) as request:
-            four_eyes_carrier.main()
+        command=four_eyes_carrier.FourEyesCarrier();command._metadata=command_metadata()
+        with patch.object(four_eyes_carrier.splunk_rest,'simpleRequest',return_value=({},json.dumps(response)),create=True) as request:
+            output=list(command.transform(iter([])))
         self.assertEqual(output[0]['workflow_error'],response['error'])
         self.assertFalse(request.call_args.kwargs['raiseAllErrors'])
 
