@@ -7,12 +7,12 @@ import unittest
 BIN=pathlib.Path(__file__).parents[1]/"app"/"four_eyes_for_splunk_es"/"bin"
 sys.path.insert(0,str(BIN))
 from four_eyes_logic import TransitionError
-from four_eyes_release_gate import ArtifactReleaseGate, CONTRACT_PROFILE, GATE_KEY, contract_fingerprint
+from four_eyes_release_gate import APPROVAL_CONTRACT_PROFILE, ArtifactReleaseGate, GATE_KEY, contract_fingerprint
 
 NOW=dt.datetime(2026,9,5,12,0,tzinfo=dt.timezone.utc)
 
 def contract(version="0.9.4"):
-    return {"profile":CONTRACT_PROFILE,"app_version":version,"source_schema_sha256":"schema","artifact_schema":"four-eyes-content-app-manifest-v1","output":"inactive-versioned-es-detection","content_app_id":"DA-four_eyes_for_splunk_es","content_app_enabled":True,"content_app_bootstrap_required":True,"es_versioning_required":True,"detections_disabled_on_submit":True,"release_effect":"activate-exact-reviewed-es-version","activation_gate_default_enabled":True,"private_es_write_routes":["/detection/versioned","/detection/activation/{detection_name}"]}
+    return {"profile":APPROVAL_CONTRACT_PROFILE,"app_version":version,"source_schema_sha256":"schema","artifact_schema":"four-eyes-content-app-manifest-v1","output":"inactive-versioned-es-detection","content_app_id":"DA-four_eyes_for_splunk_es","content_app_enabled":True,"content_app_bootstrap_required":True,"es_versioning_required":True,"detections_disabled_on_submit":True,"release_effect":"activate-exact-reviewed-es-version","activation_gate_default_enabled":True,"private_es_write_routes":["/detection/versioned","/detection/activation/{detection_name}"]}
 def report(value=None):
     value=value or contract(); return {"ok":True,"contract":value,"fingerprint":contract_fingerprint(value)}
 

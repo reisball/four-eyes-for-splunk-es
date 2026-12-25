@@ -11,7 +11,8 @@ import tarfile
 import uuid
 
 
-CONTRACT_PROFILE = "splunk-security-content-eventbased-v1"
+# Names the detection content schema, not the ES approval contract the gate checks.
+DETECTION_CONTRACT_PROFILE = "splunk-security-content-eventbased-v1"
 SECURITY_DOMAINS = {"threat", "access", "audit", "network", "endpoint", "identity"}
 ANALYTICS_TYPES = {"TTP", "Anomaly", "Correlation", "Hunting"}
 RISK_TYPES = {"system", "user", "other"}
@@ -265,7 +266,7 @@ def serialize_savedsearch(model):
     model = validate_model(model)
     schedule = model["custom_schedule"]
     annotations = {"analytic_story": model["analytic_story"], "mitre_attack": model["mitre_attack_id"]}
-    metadata = {"detection_id": model["id"], "version": model["version"], "status": model["status"], "contract_profile": CONTRACT_PROFILE}
+    metadata = {"detection_id": model["id"], "version": model["version"], "status": model["status"], "contract_profile": DETECTION_CONTRACT_PROFILE}
     fields = {
         "action.correlationsearch.enabled": "1",
         "action.correlationsearch.detection_type": "ebd",
@@ -461,7 +462,7 @@ def build_candidate(model, base_model=None, content_base_models=None, commitment
         "detections/%s.json" % model["id"],
     ])
     manifest = {
-        "schema": CONTENT_MANIFEST_SCHEMA, "contract_profile": CONTRACT_PROFILE,
+        "schema": CONTENT_MANIFEST_SCHEMA, "contract_profile": DETECTION_CONTRACT_PROFILE,
         "content_app_id": CONTENT_APP_ID, "content_app_version": CONTENT_APP_VERSION,
         "artifact_effect": "reviewed-detection-snapshot-with-content-app-commitment",
         "app_enabled": True, "detections_disabled": True,
