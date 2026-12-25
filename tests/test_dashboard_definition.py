@@ -276,6 +276,21 @@ class DashboardDefinitionTests(unittest.TestCase):
    self.assertIn(field,q)
   status_items=d["inputs"]["input_status"]["options"]["items"]
   self.assertEqual(len({item["value"] for item in status_items}),len(status_items))
+ def test_every_state_and_event_a_view_renders_keeps_its_pinned_label(self):
+  # The audit view must tell apart what the operator views deliberately
+  # collapse: _mark_stale writes status="stale" next to every blocked release
+  # status, so an unlabelled verdict reads as "stale" rather than as a token.
+  audit=self.definitions["audit"]["dataSources"]["ds_events"]["options"]["query"]
+  for event,label in (("submitted","Request submitted"),("staged_inactive","Inactive ES version staged"),("staging_recovered","ES staging recovered"),("staging_failed","ES staging failed"),("activated","ES version activated"),("released","Legacy release approved · not activated"),("rejected","Request rejected"),("stale","Request stale"),("activation_unverified","Activation not verified"),("active_content_unverified","Activated content not verified"),("activation_not_attempted","No activation attempted · retry possible"),("activation_reconciled","Reconciled · approved version verified active"),("es_activation_gate_enabled","Activation gate opened"),("es_activation_gate_disabled","Activation gate closed")):
+   self.assertIn('event_type="%s","%s"'%(event,label),audit,event)
+  verdicts=(("staged_inactive","Review pending · ES inactive"),("activated","Activated"),("staged_rejected","Rejected · ES inactive"),("blocked_stage","Staging blocked"),("blocked_tampered","Blocked · candidate changed or corrupt"),("blocked_es_drift","Blocked · ES version drift"),("blocked_gate","Activation blocked · gate changed"),("activation_unverified","Activation uncertain"),("active_content_unverified","Active · content unverified"))
+  for status,label in verdicts:
+   self.assertIn('release_status="%s","%s"'%(status,label),audit,status)
+  self.assertEqual(len({label for _,label in verdicts}),len(verdicts))
+  for view,source in (("overview","ds_distribution"),("overview","ds_queue"),("approval_queue","ds_queue"),("approval_queue","ds_request_summary")):
+   q=self.definitions[view]["dataSources"][source]["options"]["query"]
+   for status,label in (("staged_inactive","Inactive and ready for review"),("activated","Activated"),("activation_unverified","Verifying activation"),("active_content_unverified","Active content unverified"),("blocked_gate","Activation blocked"),("ready","Legacy ready")):
+    self.assertIn('release_status="%s","%s"'%(status,label),q,view+":"+source+":"+status)
  def test_system_log_is_internal_bounded_structured_and_independent_of_kv(self):
   d=self.definitions["system_status"]
   self.assertEqual(d["inputs"]["input_time"]["type"],"input.timerange")
