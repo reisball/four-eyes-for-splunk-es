@@ -315,7 +315,7 @@ class StatusViewTests(unittest.TestCase):
         self.assertEqual(row["gate_reason"], "not_enabled")
 
     def test_read_only_views_refresh_without_requesting_tokens(self):
-        for view in ("system_status", "operations", "overview"):
+        for view in ("system_status", "overview"):
             queries = carrier_queries(view)
             self.assertTrue(queries, view)
             for query in queries:

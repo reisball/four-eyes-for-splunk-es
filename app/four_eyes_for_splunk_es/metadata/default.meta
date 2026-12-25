@@ -18,10 +18,6 @@ export = none
 access = read : [ four_eyes_creator, admin, sc_admin ], write : [ admin, sc_admin ]
 export = none
 
-[views/operations]
-access = read : [ four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
-export = none
-
 [views/system_status]
 access = read : [ four_eyes_operator, admin, sc_admin ], write : [ admin, sc_admin ]
 export = none

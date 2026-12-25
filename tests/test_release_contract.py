@@ -159,11 +159,10 @@ class ReleaseContractTests(unittest.TestCase):
         expected = {'overview': shared, 'approval_queue': shared, 'audit': shared,
                     'creator': {'four_eyes_creator', 'admin', 'sc_admin'},
                     'spl_workshop': {'four_eyes_creator', 'admin', 'sc_admin'},
-                    'operations': {'four_eyes_operator', 'admin', 'sc_admin'},
                     'system_status': {'four_eyes_operator', 'admin', 'sc_admin'}}
         self.assertEqual({p.stem for p in VIEWS.glob('*.xml')}, set(expected))
         nav = ET.parse(APP / 'default/data/ui/nav/default.xml').getroot()
-        self.assertEqual({v.attrib['name'] for v in nav.findall('view')}, set(expected) - {'operations'})
+        self.assertEqual({v.attrib['name'] for v in nav.findall('view')}, set(expected))
         self.assertEqual([v.attrib['name'] for v in nav.findall('view') if v.attrib.get('default') == 'true'], ['overview'])
         metadata = configparser.RawConfigParser(strict=True)
         metadata.read_string((APP / 'metadata/default.meta').read_text().replace('[]\n', '[app-default]\n', 1))
