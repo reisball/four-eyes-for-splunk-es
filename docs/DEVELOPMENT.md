@@ -78,6 +78,15 @@ assets for a year under URLs keyed to the platform build; changing only the app
 build does not guarantee a different resource URL. Verify the emitted native URLs
 and returned source in a browser with cached previous resources.
 
+Any change under `app/four_eyes_for_splunk_es/appserver/static/` must raise
+`[install] build` in `default/app.conf` in the same commit, because that value is
+what [Installation](INSTALL.md) promises for static-cache invalidation.
+`tests/test_release_contract.py` pins the shipped build next to a digest of those
+assets, so a changed asset fails the suite until the build, `STATIC_ASSET_BUILD`
+and `STATIC_ASSET_SHA256` all move together. The guard fires on the change, not
+on the release: it cannot tell a re-pin from a bump, so raise the build rather
+than only refreshing the digest.
+
 Edit shared SPL editor source in `scripts/spl_editor.js`, then regenerate embedded
 copies with `python3 scripts/sync_spl_editor.py` and review both diffs. Do not run
 that rewriting command merely to inspect the source.

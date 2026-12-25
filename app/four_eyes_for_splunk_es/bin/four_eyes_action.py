@@ -19,7 +19,7 @@ OP_ID = re.compile(r"^op-[A-Za-z0-9_-]{8,96}$")
 
 
 def execute(rows, settings, request=None):
-    # Reporting command: never execute preview, multiple input rows, or idle tokens.
+    # Events-pipeline command: never execute preview, multiple input rows, or idle tokens.
     if any(str(settings.get(k, "")).lower() in {"1", "true"} for k in ("preview", "is_preview", "isPreview")):
         return []
     if not rows:
