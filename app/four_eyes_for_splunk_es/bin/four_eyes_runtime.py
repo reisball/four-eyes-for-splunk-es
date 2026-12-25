@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 import splunk.rest as splunk_rest
 
-from four_eyes_dac import CONTENT_APP_ID, CONTENT_MANIFEST_SCHEMA
+from four_eyes_dac import CONTENT_APP_ID, CONTENT_MANIFEST_SCHEMA, DETECTION_CONTRACT_PROFILE
 from four_eyes_es_delivery import EDITOR_BASE, VERSIONING_BASE, SplunkESVersionDelivery
 from four_eyes_release_gate import APPROVAL_CONTRACT_PROFILE, ArtifactReleaseGate, contract_fingerprint
 
@@ -238,8 +238,11 @@ class SplunkKVRepository:
 
 
 def dac_contract_report():
+    # The detection profile governs artifact identity, so it belongs in the
+    # fingerprint: a change must read as a changed contract, not as tampering.
     contract = {
         "profile": APPROVAL_CONTRACT_PROFILE,
+        "detection_contract_profile": DETECTION_CONTRACT_PROFILE,
         "app_version": APP_VERSION,
         "source_contract": "splunk/security_content@a02c60b2c7f132dda85c7e65b898317d1e9b97a9:schemas/EventBasedDetection.schema.json",
         "source_schema_sha256": "edd7f03dc62bcfa4d9d763d77bb60aed4e2b78c2f8deba6ccfc39a43cd0420d6",
