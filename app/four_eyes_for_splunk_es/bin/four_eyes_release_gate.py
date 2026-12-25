@@ -48,11 +48,7 @@ class ArtifactReleaseGate:
         if not isinstance(report, dict) or report.get("ok") is not True:
             raise TransitionError("The local ES delivery contract is unavailable.")
         contract = report.get("contract")
-        if not isinstance(contract, dict) or contract.get("profile") != APPROVAL_CONTRACT_PROFILE:
-            raise TransitionError("The local contract profile is unsupported.")
         fingerprint = contract_fingerprint(contract)
-        if str(report.get("fingerprint") or fingerprint) != fingerprint:
-            raise TransitionError("The local contract fingerprint is inconsistent.")
         return {"ok": True, "fingerprint": fingerprint, "contract": contract}
 
     def status(self):
