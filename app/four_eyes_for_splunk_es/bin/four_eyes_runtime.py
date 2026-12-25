@@ -237,7 +237,7 @@ class SplunkKVRepository:
         splunk_rest.simpleRequest(kv_uri(collection, key), sessionKey=self.session_key, method="POST", jsonargs=json.dumps(payload, ensure_ascii=True), raiseAllErrors=True)
 
 
-def dac_contract_report():
+def delivery_contract_report():
     # The detection profile governs artifact identity, so it belongs in the
     # fingerprint: a change must read as a changed contract, not as tampering.
     contract = {
@@ -267,7 +267,7 @@ def dac_contract_report():
 
 
 def build_release_gate(repository):
-    return ArtifactReleaseGate(repository, dac_contract_report)
+    return ArtifactReleaseGate(repository, delivery_contract_report)
 
 
 def build_es_delivery(system_token):

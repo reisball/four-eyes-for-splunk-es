@@ -44,7 +44,7 @@ class ArtifactReleaseGateTests(unittest.TestCase):
         self.assertTrue(published["activation_gate_default_enabled"])
         self.assertNotIn("server",published); self.assertNotIn("products",published); self.assertNotIn("endpoints",published)
     def test_shipped_contract_binds_the_detection_profile_so_a_change_is_not_read_as_tampering(self):
-        shipped=four_eyes_runtime.dac_contract_report()["contract"]
+        shipped=four_eyes_runtime.delivery_contract_report()["contract"]
         self.assertEqual(shipped["profile"],APPROVAL_CONTRACT_PROFILE)
         self.assertEqual(shipped["detection_contract_profile"],four_eyes_dac.DETECTION_CONTRACT_PROFILE)
         self.assertNotEqual(shipped["detection_contract_profile"],shipped["profile"])
