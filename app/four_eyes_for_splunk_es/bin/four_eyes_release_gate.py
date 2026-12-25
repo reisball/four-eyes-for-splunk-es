@@ -9,7 +9,8 @@ from four_eyes_logic import TransitionError
 
 
 GATE_KEY = "es_activation_gate"
-CONTRACT_PROFILE = "splunk-es-versioned-approval-v1"
+# Names the local ES approval contract, not the detection content schema.
+APPROVAL_CONTRACT_PROFILE = "splunk-es-versioned-approval-v1"
 DEFAULT_TTL_HOURS = 24
 MAX_EVIDENCE_LENGTH = 512
 
@@ -47,7 +48,7 @@ class ArtifactReleaseGate:
         if not isinstance(report, dict) or report.get("ok") is not True:
             raise TransitionError("The local ES delivery contract is unavailable.")
         contract = report.get("contract")
-        if not isinstance(contract, dict) or contract.get("profile") != CONTRACT_PROFILE:
+        if not isinstance(contract, dict) or contract.get("profile") != APPROVAL_CONTRACT_PROFILE:
             raise TransitionError("The local contract profile is unsupported.")
         fingerprint = contract_fingerprint(contract)
         if str(report.get("fingerprint") or fingerprint) != fingerprint:
@@ -87,7 +88,7 @@ class ArtifactReleaseGate:
                 "source": "invalid_control_state",
             }
         fallback_reason = ""
-        if record.get("contract_profile") != CONTRACT_PROFILE:
+        if record.get("contract_profile") != APPROVAL_CONTRACT_PROFILE:
             fallback_reason = "profile_changed"
         elif record.get("fingerprint") != report["fingerprint"]:
             fallback_reason = "contract_changed"
@@ -139,7 +140,7 @@ class ArtifactReleaseGate:
         if not expected_fingerprint or expected_fingerprint != report["fingerprint"]:
             raise TransitionError("The confirmed local contract fingerprint is no longer current.")
         now = self.now()
-        record = {"_key": GATE_KEY, "enabled": True, "fingerprint": report["fingerprint"], "contract_profile": CONTRACT_PROFILE, "acknowledged_by": actor, "acknowledged_at": iso(now), "expires_at": iso(now + dt.timedelta(hours=self.ttl_hours)), "evidence_reference": evidence}
+        record = {"_key": GATE_KEY, "enabled": True, "fingerprint": report["fingerprint"], "contract_profile": APPROVAL_CONTRACT_PROFILE, "acknowledged_by": actor, "acknowledged_at": iso(now), "expires_at": iso(now + dt.timedelta(hours=self.ttl_hours)), "evidence_reference": evidence}
         self.repository.put_control(record)
         self._audit(actor, "es_activation_gate_enabled", report["fingerprint"], evidence, operation_id)
         return self.status()
