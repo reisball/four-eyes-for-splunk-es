@@ -128,7 +128,7 @@ class NativeModuleIsolationTests(unittest.TestCase):
                     assert runtime.APP == rest.APP == "four_eyes_for_splunk_es"
                     assert runtime.APP_VERSION == action.APP_VERSION == rest.VERSION == "0.10.3"
                     assert runtime.CLAIMS == "four_eyes_claims"
-                    assert runtime.dac_contract_report()["contract"]["app_version"] == "0.10.3"
+                    assert runtime.delivery_contract_report()["contract"]["app_version"] == "0.10.3"
                     assert runtime.kv_uri(runtime.NONCES) == (
                         "/servicesNS/nobody/four_eyes_for_splunk_es/storage/collections/data/four_eyes_nonces")
                     assert rest.DetectionWorkflow is action.DetectionWorkflow
