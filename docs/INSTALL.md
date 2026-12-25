@@ -218,7 +218,7 @@ create-once claim in `four_eyes_claims` and by the audit events in
 nonce record — is what makes a token unusable a second time. A token whose record
 has been retired is rejected like an expired one.
 
-Read-only views (overview, operations, system status) refresh through the same
+Read-only views (overview, system status) refresh through the same
 carrier route in a status-only mode that reports the gate and never mints a
 token, so repeated status loads add no records at all.
 

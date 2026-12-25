@@ -13,7 +13,7 @@ def interval_is_covered(start,end,intervals):
 class DashboardDefinitionTests(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
-  cls.definitions={n:json.loads(ET.parse(VIEWS/(n+".xml")).getroot().findtext("definition")) for n in ("overview","approval_queue","creator","spl_workshop","operations","system_status","audit")}
+  cls.definitions={n:json.loads(ET.parse(VIEWS/(n+".xml")).getroot().findtext("definition")) for n in ("overview","approval_queue","creator","spl_workshop","system_status","audit")}
  def test_all_views_are_valid_studio_v2_and_layout_references_resolve(self):
   for name,d in self.definitions.items():
    root=ET.parse(VIEWS/(name+".xml")).getroot();self.assertEqual(root.attrib.get("version"),"2")
@@ -35,7 +35,7 @@ class DashboardDefinitionTests(unittest.TestCase):
    for viz in d["visualizations"].values():
     for name in viz.get("dataSources",{}).values():self.assertIn(name,sources,view)
  def test_navigation_exposes_six_split_views_with_overview_home(self):
-  entries={v.attrib["name"]:v.attrib for v in ET.parse(NAV).getroot().findall("view")};self.assertEqual(set(entries),set(self.definitions)-{"operations"});self.assertEqual(entries["overview"].get("default"),"true");self.assertNotIn("default",entries["approval_queue"])
+  entries={v.attrib["name"]:v.attrib for v in ET.parse(NAV).getroot().findall("view")};self.assertEqual(set(entries),set(self.definitions));self.assertEqual(entries["overview"].get("default"),"true");self.assertNotIn("default",entries["approval_queue"])
  def test_every_dashboard_uses_responsive_grid_without_fixed_canvas_scaling(self):
   for name,d in self.definitions.items():
    for layout_name,layout in d["layout"]["layoutDefinitions"].items():
@@ -228,7 +228,7 @@ class DashboardDefinitionTests(unittest.TestCase):
   self.assertEqual(review["input_reason"]["w"],GRID_WIDTH)
   self.assertNotIn("viz_create_notice",d["visualizations"]);self.assertNotIn("viz_update_notice",d["visualizations"])
  def test_carriers_are_draft_independent_and_have_no_sync_or_app_enumeration(self):
-  creator=self.definitions["creator"];operator=self.definitions["operations"];cq=creator["dataSources"]["ds_carrier"]["options"]["query"];oq=operator["dataSources"]["ds_carrier"]["options"]["query"]
+  creator=self.definitions["creator"];operator=self.definitions["system_status"];cq=creator["dataSources"]["ds_carrier"]["options"]["query"];oq=operator["dataSources"]["ds_carrier"]["options"]["query"]
   self.assertIn("submit_token",cq);self.assertIn("release_gate_enabled",cq);self.assertNotIn("tok_search",cq);self.assertNotIn("eligible_apps",cq)
   self.assertIn("release_gate_enabled",oq);self.assertNotIn("sync_token",oq);self.assertNotIn("operator_controls",json.dumps(operator))
  def test_workshop_keeps_authenticated_catalogs_preview_and_action_bridge(self):
@@ -256,7 +256,6 @@ class DashboardDefinitionTests(unittest.TestCase):
  def test_systemstatus_current_gate_is_independent_and_drilldown_is_bounded(self):
   d=self.definitions["system_status"]
   self.assertEqual(d["title"],"System status")
-  self.assertEqual(d,self.definitions["operations"])
   source=d["dataSources"]["ds_carrier"]["options"]
   self.assertEqual(source["queryParameters"],{"earliest":"-1m","latest":"now"})
   self.assertNotIn("global_time",json.dumps(source))

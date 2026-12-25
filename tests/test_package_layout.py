@@ -132,7 +132,7 @@ class PackageLayoutTests(unittest.TestCase):
             self.assertIn("[transforms-lookup/%s]"%lookup,metadata)
     def test_views_and_custom_visualizations_are_split_by_role(self):
         metadata=(APP/"metadata/default.meta").read_text()
-        demo=metadata.split("[views/overview]",1)[1].split("\n\n",1)[0];creator=metadata.split("[views/creator]",1)[1].split("\n\n",1)[0];builder=metadata.split("[views/spl_workshop]",1)[1].split("\n\n",1)[0];operator=metadata.split("[views/operations]",1)[1].split("\n\n",1)[0]
+        demo=metadata.split("[views/overview]",1)[1].split("\n\n",1)[0];creator=metadata.split("[views/creator]",1)[1].split("\n\n",1)[0];builder=metadata.split("[views/spl_workshop]",1)[1].split("\n\n",1)[0];operator=metadata.split("[views/system_status]",1)[1].split("\n\n",1)[0]
         for role in ("four_eyes_viewer","four_eyes_creator","four_eyes_reviewer","four_eyes_operator","admin","sc_admin"): self.assertIn(role,demo)
         self.assertIn("four_eyes_creator",creator);self.assertNotIn("four_eyes_operator",creator);self.assertIn("four_eyes_operator",operator);self.assertNotIn("four_eyes_creator",operator)
         self.assertIn("four_eyes_creator",builder);self.assertNotIn("four_eyes_operator",builder)
