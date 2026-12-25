@@ -2,10 +2,16 @@ import copy
 import datetime as dt
 import pathlib
 import sys
+import types
 import unittest
 
 BIN=pathlib.Path(__file__).parents[1]/"app"/"four_eyes_for_splunk_es"/"bin"
 sys.path.insert(0,str(BIN))
+for name in ["splunk","splunk.rest"]:
+    sys.modules.setdefault(name,types.ModuleType(name))
+sys.modules["splunk"].rest=sys.modules["splunk.rest"]
+import four_eyes_dac
+import four_eyes_runtime
 from four_eyes_logic import TransitionError
 from four_eyes_release_gate import APPROVAL_CONTRACT_PROFILE, ArtifactReleaseGate, GATE_KEY, contract_fingerprint
 
@@ -37,6 +43,13 @@ class ArtifactReleaseGateTests(unittest.TestCase):
         self.assertTrue(published["detections_disabled_on_submit"])
         self.assertTrue(published["activation_gate_default_enabled"])
         self.assertNotIn("server",published); self.assertNotIn("products",published); self.assertNotIn("endpoints",published)
+    def test_shipped_contract_binds_the_detection_profile_so_a_change_is_not_read_as_tampering(self):
+        shipped=four_eyes_runtime.dac_contract_report()["contract"]
+        self.assertEqual(shipped["profile"],APPROVAL_CONTRACT_PROFILE)
+        self.assertEqual(shipped["detection_contract_profile"],four_eyes_dac.DETECTION_CONTRACT_PROFILE)
+        self.assertNotEqual(shipped["detection_contract_profile"],shipped["profile"])
+        moved=dict(shipped,detection_contract_profile=shipped["detection_contract_profile"]+"-next")
+        self.assertNotEqual(contract_fingerprint(moved),contract_fingerprint(shipped))
     def test_enable_binds_exact_local_contract_and_audits(self):
         state=self.gate.enable("admin",self.current["fingerprint"],"review-42")
         self.assertTrue(state["enabled"]); self.assertEqual(self.repo.control[GATE_KEY]["acknowledged_by"],"admin")
