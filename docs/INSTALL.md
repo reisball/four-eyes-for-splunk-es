@@ -12,6 +12,8 @@ build commands do not deploy or activate anything.
 - Python **3.13** in the Splunk runtime, as required by the shipped configuration.
 - Healthy KV Store, Dashboard Studio and authenticated Splunk Web sessions.
 - An installation/versioning administrator and separate non-admin workflow users.
+- Read access to `index=_internal` for the identities that open **System status**;
+  its runtime panels search that index. See [Usage](USAGE.md).
 - Python 3 for local packaging; Python 3.12 and Node.js for [development checks](DEVELOPMENT.md).
 
 Evaluate the exact installed Splunk/ES versions. This is not a qualified Cloud or
@@ -37,6 +39,13 @@ of a previous evaluation installation. The bootstrap is not a per-request audit
 archive. Record exact artifact hashes before installation.
 The bootstrap's accompanying LICENSE and NOTICE apply even though the minimal
 bootstrap archive does not embed copies; include them if redistributing it.
+
+The workflow package is not first-party source alone: it carries an unmodified
+copy of the Splunk Enterprise SDK for Python under `lib/splunklib`, which version
+2 of the custom search command protocol requires and the platform does not ship.
+Of the 77 files in the package, 28 are that SDK and the license text beside it,
+and NOTICE carries the attribution; see
+[License and provenance](PROVENANCE.md) for the pinned version and digests.
 
 ## 2. Install on an isolated standalone test target
 
@@ -104,6 +113,12 @@ or private KV-write access. `admin` and `sc_admin` already have all app capabili
 and are not least-privilege test identities. Never assign `splunk-system-role` to
 humans to imitate the handler's server-side system context.
 
+Auditing for the four `four_eyes_*` capabilities alone is not enough: any role
+holding `admin_all_objects` is treated as holding all four, whatever
+`authorize.conf` grants it. Review that capability as part of this step. It does
+not weaken independent review — see
+[Limitations](LIMITATIONS.md#enforcement-boundary).
+
 ## 5. Verify readiness and choose gate policy
 
 First inspect the read-only runtime identity route as an authenticated user,
@@ -145,11 +160,42 @@ GET  /gate/contract
 GET  /gate/status
 POST /gate/disable    {"reason":"Test target qualification pending"}
 POST /gate/enable     {"fingerprint":"<current contract fingerprint>","evidence_reference":"<your evaluation reference>"}
+POST /reconcile       {"request_id":"<request key>"}
 ```
 
-An explicit disable persists across app/contract changes. The gate controls only
-app-driven activation, not native/admin writes. See [Usage](USAGE.md) for a first
-separate-identity evaluation, and [Limitations](LIMITATIONS.md) before recovery.
+All five require `four_eyes_operate`. `POST /gate/enable` rejects an empty
+`evidence_reference` and one longer than 512 characters, and the fingerprint must
+be the one `GET /gate/contract` reports at that moment. An explicit disable
+persists across app/contract changes; an explicit enable does not, because the
+acknowledgement it writes expires — see
+[Limitations](LIMITATIONS.md#gate-and-upgrades). The gate controls only
+app-driven activation, not native/admin writes.
+
+`POST /reconcile` is the only way to run the recovery that
+[Limitations](LIMITATIONS.md#uncertain-outcomes-and-conflicts) describes. It
+takes the `_key` of one request, is a write rather than a passive check, and no
+dashboard offers a control for it. Read that section before calling it: for most
+states reconciliation deliberately observes and changes nothing.
+
+See [Usage](USAGE.md) for a first separate-identity evaluation, and
+[Limitations](LIMITATIONS.md) before recovery.
+
+## REST endpoints the app registers
+
+The app registers two persistent REST handlers. Both require an authenticated
+Splunk session.
+
+| Endpoint | Methods | Purpose |
+| --- | --- | --- |
+| `four_eyes_approval` | GET, POST | Readiness, identity, gate control, reconciliation and the routes the views read |
+| `four_eyes_approval_action` | POST | Executes one token-bound action: `/submit`, `/decide`, `/draft/save`, `/builder/submit` |
+
+Only the routes listed in this guide are meant to be called directly. The rest
+carry the dashboards: `four_eyes_approval_action` is reached exclusively through
+the `foureyesaction` search command, which forwards the signed-in user's own
+session, and the remaining `four_eyes_approval` routes serve the Studio views.
+An operator inventorying or restricting the installed REST surface should expect
+both names.
 
 ## Action-token retention
 
@@ -160,7 +206,11 @@ app issues new tokens, it first deletes the nonce records whose own expiry is
 older than that retention boundary, so the collection stays bounded by the tokens
 minted during one retention window instead of growing with every dashboard
 refresh. No scheduled search and no additional endpoint is involved; pruning
-happens on the authenticated token route the app already uses.
+happens on the two authenticated token routes the app already uses — the carrier
+route that mints submit tokens, and the decision-token route the approval queue
+reads. On the carrier route it runs only for identities that may submit, since
+only those are issued tokens there; a reviewer prunes through the decision-token
+route instead.
 
 Pruning never removes decision evidence. A spent token is recorded by a
 create-once claim in `four_eyes_claims` and by the audit events in
